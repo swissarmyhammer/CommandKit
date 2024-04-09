@@ -1,4 +1,5 @@
 import Foundation
+import Observation
 
 /// Submit individual``Command`` instances here for processing.
 ///
@@ -10,6 +11,7 @@ import Foundation
 /// asynchronously, allowing highly parallel processing. This means that the order you call ``handle``  does
 /// not matter.
 ///
+@Observable
 public class CommandProcessor {
   
     /// The main command processor, a singleton for convenient use in SwiftUI and RealityKit.

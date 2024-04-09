@@ -8,5 +8,5 @@ import Foundation
 ///
 /// A ``Command`` is `Codable` and `Sendable` -- commands are inteded to be sent
 /// between different machines and devices to allow remote invocation and synchronization of state.
-public protocol Command: Codable, Sendable, Identifiable {
+public protocol Command: Codable, Sendable {
 }

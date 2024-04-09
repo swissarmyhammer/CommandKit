@@ -11,6 +11,10 @@ import Foundation
 /// not matter.
 ///
 public class CommandProcessor {
+  
+    /// The main command processor, a singleton for convenient use in SwiftUI and RealityKit.
+    public static let main = CommandProcessor()
+    
     private let keepAliveLock = NSLock()
     /// Keep track of all handlers in case a caller discards a result from ``handle``.
     private var keepAlive: [any CommandHandler] = []
@@ -54,7 +58,7 @@ public class CommandProcessor {
     /// Enqueue a single ``Command``, handing it off to each installed ``CommandHandler`` asyncronously.
     ///
     /// This does not return until the ``Command`` is submitted to
-    /// each potential ``CommandHandler``. 
+    /// each potential ``CommandHandler``.
     ///
     /// Remember that the handling itself is asynchonrous, and the ``CommandHandler`` closures will execute later.
     @discardableResult
@@ -72,7 +76,7 @@ public class CommandProcessor {
     }
 
     /// Cancel a handler, called back from ``CommandHandler.cancel``.
-    private nonisolated func cancel(_ handler: any CommandHandler) {
+    private func cancel(_ handler: any CommandHandler) {
         keepAliveLock.withLock {
             keepAlive.removeAll { $0.id == handler.id }
         }

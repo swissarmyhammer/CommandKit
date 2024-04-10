@@ -22,11 +22,12 @@ public struct CommandBindingProvider<Observed, Value, WrappedView>: View
     public typealias ChangeTuple = (observed: Observed, oldValue: Value, newValue: Value)
     public typealias ChangeCommandClosure = (ChangeTuple) -> Command
 
-    private var view: (Binding<Value>) -> WrappedView
+    private var wrappedView: (Binding<Value>) -> WrappedView
     private var onChangeCommand: ChangeCommandClosure?
     private var onUndoCommand: ChangeCommandClosure?
     private var observable: Observed
     private var bindTo: KeyPath<Observed, Value>
+    private let localUndoManager: UndoManager?
 
     // undo is provided by the environment
     @Environment(\.undoManager) private var environmentUndoManager
@@ -34,13 +35,15 @@ public struct CommandBindingProvider<Observed, Value, WrappedView>: View
     public init(
         _ observable: Observed,
         bindTo: WritableKeyPath<Observed, Value>,
+        undoManager: UndoManager? = nil,
         @ViewBuilder wrappedView: @escaping (Binding<Value>) -> WrappedView,
         onChangeCommand: ChangeCommandClosure?,
         onUndoCommand: ChangeCommandClosure?
     ) {
         self.observable = observable
         self.bindTo = bindTo
-        view = wrappedView
+        self.localUndoManager = undoManager
+        self.wrappedView = wrappedView
         self.onChangeCommand = onChangeCommand
         self.onUndoCommand = onUndoCommand
     }
@@ -83,7 +86,7 @@ public struct CommandBindingProvider<Observed, Value, WrappedView>: View
     }
 
     private var undoManager: UndoManager? {
-        return environmentUndoManager
+        return localUndoManager ?? environmentUndoManager
     }
 
     private var commandProcessor: CommandProcessor {
@@ -91,6 +94,6 @@ public struct CommandBindingProvider<Observed, Value, WrappedView>: View
     }
 
     public var body: some View {
-        view(interceptedBinding)
+        wrappedView(interceptedBinding)
     }
 }

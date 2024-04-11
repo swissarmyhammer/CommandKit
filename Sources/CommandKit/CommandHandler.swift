@@ -15,8 +15,8 @@ public protocol CommandHandler: Cancellable, Identifiable, Hashable, AnyObject {
     /// Return true if it is possible to handle the passed command.
     func handles(_ command: any Command) -> Bool
 
-    /// Process the passed command. This is where you 'do the work'.
-    func process(_ command: any Command) async
+    /// Queue the passed command for asynchronous handling.
+    func enqueue(_ command: any Command) async
     
 }
 
@@ -60,7 +60,7 @@ internal actor ActiveCommandHandler<CommandType: Command>: CommandHandler {
     }
 
     /// Queue up a command into this handler.
-    internal func process(_ command: any Command) async {
+    internal func enqueue(_ command: any Command) async {
         if let cmd = command as? CommandType {
             await channel.send(cmd)
         }

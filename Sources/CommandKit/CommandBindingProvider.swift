@@ -27,22 +27,19 @@ public struct CommandBindingProvider<Observed, Value, WrappedView>: View
     private var onUndoCommand: ChangeCommandClosure?
     private var observable: Observed
     private var bindTo: KeyPath<Observed, Value>
-    private let localUndoManager: UndoManager?
 
     // undo is provided by the environment
-    @Environment(\.undoManager) private var environmentUndoManager
+    @Environment(CommandProcessor.self) private var environmentCommandProcessor: CommandProcessor?
 
     public init(
         _ observable: Observed,
         bindTo: WritableKeyPath<Observed, Value>,
-        undoManager: UndoManager? = nil,
         @ViewBuilder wrappedView: @escaping (Binding<Value>) -> WrappedView,
         onChangeCommand: ChangeCommandClosure?,
         onUndoCommand: ChangeCommandClosure?
     ) {
         self.observable = observable
         self.bindTo = bindTo
-        self.localUndoManager = undoManager
         self.wrappedView = wrappedView
         self.onChangeCommand = onChangeCommand
         self.onUndoCommand = onUndoCommand
@@ -60,37 +57,15 @@ public struct CommandBindingProvider<Observed, Value, WrappedView>: View
                 return
             }
             // build the command and post it for processing
-            let changeCommand = onChangeCommand?((observed: self.observable, oldValue: currentValue, newValue: newValue))
-            if changeCommand != nil {
-                commandProcessor.post(changeCommand!)
-            }
-            let undoCommand = onUndoCommand?((observed: self.observable, oldValue: currentValue, newValue: newValue))
-            if undoCommand != nil {
-                // undo in a group so we get a nice atomic undo
-                undoManager?.beginUndoGrouping()
-                defer {
-                    undoManager?.endUndoGrouping()
-                }
-                // and here is our actual redo
-                undoManager?.registerUndo(withTarget: commandProcessor) { commandProcessor in
-                    // this is the 'redo' reversing new and old values
-                    if changeCommand != nil {
-                        undoManager?.registerUndo(withTarget: commandProcessor) { commandProcessor in
-                            commandProcessor.post(changeCommand!)
-                        }
-                    }
-                    commandProcessor.post(undoCommand!)
-                }
+            if let changeCommand = onChangeCommand?((observed: self.observable, oldValue: currentValue, newValue: newValue)) {
+                let undoCommand = onUndoCommand?((observed: self.observable, oldValue: currentValue, newValue: newValue))
+                commandProcessor.post(changeCommand, undoCommand: undoCommand)
             }
         }
     }
 
-    private var undoManager: UndoManager? {
-        return localUndoManager ?? environmentUndoManager
-    }
-
     private var commandProcessor: CommandProcessor {
-        return CommandProcessor.main
+        return environmentCommandProcessor ?? CommandProcessor.main
     }
 
     public var body: some View {

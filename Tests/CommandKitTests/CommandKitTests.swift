@@ -1,4 +1,5 @@
 @testable import CommandKit
+import Foundation
 import XCTest
 
 struct TestCommand: Command {
@@ -7,6 +8,11 @@ struct TestCommand: Command {
 }
 
 struct FunCommand: Command {
+    var id = UUID()
+    var message = "fun"
+}
+
+struct UndoFunCommand: Command {
     var id = UUID()
     var message = "fun"
 }
@@ -23,7 +29,7 @@ final class CommandKitTests: XCTestCase {
             message = $0.message
         }
         // the the command is handled
-        await processor.enqueue(TestCommand())
+        await processor.post(TestCommand())
         await processor.drainStop()
 
         XCTAssertEqual(message, "test")
@@ -43,11 +49,44 @@ final class CommandKitTests: XCTestCase {
             messages.append($0.message)
         }
         // the the command is handled
-        await processor.enqueue(TestCommand())
-        await processor.enqueue(FunCommand())
+        await processor.post(TestCommand())
+        await processor.post(FunCommand())
         await processor.drainStop()
 
         XCTAssertTrue(messages.contains(where: { $0 == "test" }))
         XCTAssertTrue(messages.contains(where: { $0 == "fun" }))
+    }
+    
+    func testUndo() async throws {
+        // given a command processor
+        let processor = CommandProcessor()
+        // and an UndoManager
+        processor.undoManager = UndoManager()
+
+        var messages: [String] = []
+
+        // when we register handlers
+        processor.handle(FunCommand.self) {
+            messages.append($0.message)
+        }
+        processor.handle(UndoFunCommand.self) { cmd in
+            messages.removeAll(where: {$0 == cmd.message })
+        }
+        // the the command is handled
+        await processor.post(FunCommand(), undoCommand: UndoFunCommand())
+        // spin away for asynch handling
+        while processor.enqueueCount < 1 {
+            try await Task.sleep(for: .seconds(1))
+        }
+        XCTAssertTrue(messages.contains(where: { $0 == "fun" }))
+        // and then we undo
+        processor.undoManager?.undo()
+        // spin away for asynch handling
+        while processor.enqueueCount < 2 {
+            try await Task.sleep(for: .seconds(1))
+        }
+        await processor.drainStop()
+        // then the command is undone
+        XCTAssertFalse(messages.contains(where: { $0 == "fun" }))
     }
 }

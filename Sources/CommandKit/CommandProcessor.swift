@@ -1,49 +1,83 @@
 import Foundation
 import Observation
 
-/// Submit individual``Command`` instances here for processing.
-///
-/// ``Command`` provides the data -- arguments -- needed to act.
-/// ``CommandHandler`` provides the code -- closure -- to do the acting.
-/// ``CommandProcessor`` provides the coordination between ``Command`` and ``CommandHandler``
+/// Submit individual commands for asynchronous processing.
 ///
 /// Individual ``Command`` instances are submitted, and then dispatched to zero or more ``CommandHandler``
-/// asynchronously, allowing highly parallel processing. This means that the order you call ``handle``  does
-/// not matter.
+/// instances asynchronously, allowing highly parallel processing.
+///
+/// This means that the order you call ``handle``  does not matter when you have multiple handlers for a ``Command``.
+///
 ///
 @Observable
 public class CommandProcessor {
-  
     /// The main command processor, a singleton for convenient use in SwiftUI and RealityKit.
     public static let main = CommandProcessor()
-    
+
+    /// This counter is used for unit tests.
+    internal var enqueueCount = 0
+
+    /// Connect to a Foundation UndoManager to enable undo support.
+    ///
+    /// When `nil`, undo is disabled. You can use this to temporatily switch off undo support for
+    /// batch processing.
+    public var undoManager: UndoManager?
+
+    /// Protect ``keepAlive`` mutations.
     private let keepAliveLock = NSLock()
+
     /// Keep track of all handlers in case a caller discards a result from ``handle``.
     private var keepAlive: [any CommandHandler] = []
 
-    /// Install a new ``CommandHandler`` for a specific ``Command``.
+    /// Install an asynchronous block to handle a specific command.
     ///
-    /// This returns immediately. Hang on to the return value if you with to cancel
-    /// this command in the future.
+    /// This returns immediately. Hang on to the return value if you with to cancel this command in the future.
+    ///
+    /// You can call ``handle`` in any order, each resulting ``CommandHandler`` is an independent actor and asynchronous.
+    /// For any given call to ``handle``, the resulting ``CommandHandler`` is a sequential actor, meaning it will process the commands
+    /// in the order that they are supplied with ``post``.
+    ///
+    /// So a given command will run:
+    /// - parallel across handlers
+    /// - serial for a given handler
+    ///
+    /// - Parameters:
+    ///     - forType: the `.Self` for a given command struct hooks ``Command`` to ``CommandHandler``
+    ///     - closure: an asynchronous closure where you provide command handling logic
     @discardableResult
     public func handle<CommandType: Command>(_ forType: CommandType.Type, _ closure: @escaping (_: CommandType) async -> Void) -> any CommandHandler {
         let handler: ActiveCommandHandler<CommandType> = .init(closure, cancel)
+
+        // a little parallel safety protecting the handler keep alive buffer
         keepAliveLock.withLock {
             keepAlive.append(handler)
         }
+
         return handler
     }
 
-    /// Post up a new ``Command`` to process, allowing all ``CommandHandler`` instances a
-    /// chance to act.
+    /// Post a new command to process, allowing all handlers a chance to act.
     ///
     /// Posting a command is one way from the caller and returns immediately. The actual command
     /// handling execution is asynchonously handled by each ``CommandHandler`` that has been installled
-    /// via `handle`.
-    public func post<CommandType: Command>(_ command: CommandType) {
+    /// via ``handle``.
+    ///
+    /// Undo support works via a `command` and a paired reversing `undoCommand`.  This integrates with the
+    /// Foundation supplied `UndoManager` via the ``undoManager`` property -- which you need to set
+    /// in order for undo support to work.
+    ///
+    /// - Parameters:
+    ///     - command: the data to drive a single unit of work
+    ///     - undoCommand: the data to reverse the work done by `command`
+    public func post(_ command: any Command, undoCommand: Command? = nil) {
         Task {
-            await self.enqueue(command)
+            await self.wrapUndo(.init(doCommand: command, undoCommand: undoCommand))
         }
+    }
+
+    /// Async version of ``post``.
+    public func post(_ command: any Command, undoCommand: Command? = nil) async {
+        await wrapUndo(.init(doCommand: command, undoCommand: undoCommand))
     }
 
     /// Await all pending commands to finish processing, remove all handlers, and stop.
@@ -57,28 +91,64 @@ public class CommandProcessor {
         }
     }
 
-    /// Enqueue a single ``Command``, handing it off to each installed ``CommandHandler`` asyncronously.
+    /// Snapshot the list of handlers for a command.
     ///
-    /// This does not return until the ``Command`` is submitted to
-    /// each potential ``CommandHandler``.
+    /// - Parameters:
+    ///     - command: seach for handlers of this command
     ///
-    /// Remember that the handling itself is asynchonrous, and the ``CommandHandler`` closures will execute later.
-    @discardableResult
-    public func enqueue<CommandType: Command>(_ command: CommandType) async -> [any CommandHandler] {
-        // no sense forwarding commands where they are not needed
-        let justForCommand = keepAliveLock.withLock {
+    /// - Returns: A snapshot list of handlers ready to process `command`.
+    public func handlersFor(_ command: Command) -> [any CommandHandler] {
+        // make a filtered copy inside a lock
+        return keepAliveLock.withLock {
             self.keepAlive.filter { $0.handles(command) }
         }
-        // queue up commands in each handler channel
-        for handler in justForCommand {
-            await handler.process(command)
+    }
+
+    /// Queue up the command to its handlers.
+    private func enqueue(_ command: Command) async {
+        for handler in handlersFor(command) {
+            await handler.enqueue(command)
         }
-        // at this point all commands are been enqueued
-        return justForCommand
+        enqueueCount += 1
+    }
+
+    /// Enqueue a single command, handing it off to each installed handler queue.
+    ///
+    /// This does not return until the ``Command`` is submitted to each potential ``CommandHandler``.
+    private func wrapUndo(_ command: UndoableCommand) async {
+        // undo in a group so we get a nice atomic undo
+        DispatchQueue.main.sync {
+            undoManager?.beginUndoGrouping()
+        }
+        defer {
+            DispatchQueue.main.sync {
+                undoManager?.endUndoGrouping()
+            }
+        }
+        // here is actual undo
+        if let undoCommand = command.undoCommand {
+            DispatchQueue.main.sync {
+                undoManager?.registerUndo(withTarget: self) { commandProcessor in
+                    // this is the 'redo' which re-runs the original command
+                    commandProcessor.undoManager?.registerUndo(withTarget: commandProcessor) { commandProcessor in
+                        Task {
+                            await commandProcessor.enqueue(command.doCommand)
+                        }
+                    }
+                    // queue up undo processing
+                    Task {
+                        await commandProcessor.enqueue(undoCommand)
+                    }
+                }
+            }
+        }
+        // queue up the initial 'do'
+        await enqueue(command.doCommand)
     }
 
     /// Cancel a handler, called back from ``CommandHandler.cancel``.
     private func cancel(_ handler: any CommandHandler) {
+        // multiple actors are coming back here, let's lock
         keepAliveLock.withLock {
             keepAlive.removeAll { $0.id == handler.id }
         }

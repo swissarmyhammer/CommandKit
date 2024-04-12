@@ -1,3 +1,4 @@
+import AsyncAlgorithms
 import Foundation
 import Observation
 
@@ -6,7 +7,7 @@ import Observation
 /// Individual ``Command`` instances are submitted, and then dispatched to zero or more ``CommandHandler``
 /// instances asynchronously, allowing highly parallel processing.
 ///
-/// This means that the order you call ``handle(_:_:)``  does not matter when you have multiple handlers for a ``Command``.
+/// This means that the order you call ``handle(_:)``  does not matter when you have multiple handlers for a ``Command``.
 ///
 ///
 @Observable
@@ -26,10 +27,10 @@ public class CommandProcessor {
     /// Protect ``keepAlive`` mutations.
     private let keepAliveLock = NSLock()
 
-    /// Keep track of all handlers in case a caller discards a result from ``handle``.
-    private var keepAlive: [any CommandHandler] = []
+    /// Keep track of all handler channels.
+    private var keepAlive: [ObjectIdentifier: [Any]] = [:]
 
-    /// Install an asynchronous block to handle a specific command.
+    /// Create a new command handling channel that you should end with `sink`.
     ///
     /// This returns immediately. Hang on to the return value if you with to cancel this command in the future.
     ///
@@ -42,25 +43,27 @@ public class CommandProcessor {
     /// - serial for a given handler
     ///
     /// - Parameters:
-    ///     - forType: the `.Self` for a given command struct hooks ``Command`` to ``CommandHandler``
-    ///     - closure: an asynchronous closure where you provide command handling logic
+    ///     - forType: the `.Self` for a given command that will be in this channel
+    ///
+    /// - Returns: a channel of ``Command`` instances.
     @discardableResult
-    public func handle<CommandType: Command>(_ forType: CommandType.Type, _ closure: @escaping (_: CommandType) async -> Void) -> any CommandHandler {
-        let handler: ActiveCommandHandler<CommandType> = .init(closure, cancel)
-
+    public func handle<CommandType: Command>(_ forType: CommandType.Type) -> AsyncChannel<CommandType> {
+        let channel = AsyncChannel<CommandType>()
         // a little parallel safety protecting the handler keep alive buffer
         keepAliveLock.withLock {
-            keepAlive.append(handler)
+            var channels = self.keepAlive[CommandType.oid] ?? []
+            channels.append(channel)
+            // this is registering the channel for multicast on post
+            keepAlive[CommandType.oid] = channels
         }
-
-        return handler
+        return channel
     }
 
     /// Post a new command to process, allowing all handlers a chance to act.
     ///
     /// Posting a command is one way from the caller and returns immediately. The actual command
     /// handling execution is asynchonously handled by each ``CommandHandler`` that has been installled
-    /// via ``handle(_:_:)``.
+    /// via ``handle(_:)``.
     ///
     /// Undo support works via a `command` and a paired reversing `undoCommand`.  This integrates with the
     /// Foundation supplied `UndoManager` via the ``undoManager`` property -- which you need to set
@@ -76,19 +79,10 @@ public class CommandProcessor {
     }
 
     /// Async version of ``post(_:undoCommand:)-9sq0n``.
+    ///
+    /// This will return after the `command` is actually enqueued.
     public func post(_ command: any Command, undoCommand: Command? = nil) async {
         await wrapUndo(.init(doCommand: command, undoCommand: undoCommand))
-    }
-
-    /// Await all pending commands to finish processing, remove all handlers, and stop.
-    ///
-    /// Once called, this ``CommandProcessor`` is in a completely reset state and will not process commands
-    /// again unless you make subsequent calls to ``handle(_:_:)``
-    public func drainStop() async {
-        // snapshot, we'll be mutating
-        for handler in keepAlive.map({ $0 }) {
-            await handler.drainStop()
-        }
     }
 
     /// Snapshot the list of handlers for a command.
@@ -97,17 +91,17 @@ public class CommandProcessor {
     ///     - command: seach for handlers of this command
     ///
     /// - Returns: A snapshot list of handlers ready to process `command`.
-    public func handlersFor(_ command: Command) -> [any CommandHandler] {
+    public func handlersFor<CommandType: Command>(_ command: CommandType) -> [AsyncChannel<CommandType>] {
         // make a filtered copy inside a lock
         return keepAliveLock.withLock {
-            self.keepAlive.filter { $0.handles(command) }
+            (self.keepAlive[CommandType.oid] ?? []).compactMap { $0 as? AsyncChannel<CommandType> }
         }
     }
 
     /// Queue up the command to its handlers.
-    private func enqueue(_ command: Command) async {
+    private func enqueue<CommandType: Command>(_ command: CommandType) async {
         for handler in handlersFor(command) {
-            await handler.enqueue(command)
+            await handler.send(command)
         }
         enqueueCount += 1
     }
@@ -144,13 +138,5 @@ public class CommandProcessor {
         }
         // queue up the initial 'do'
         await enqueue(command.doCommand)
-    }
-
-    /// Cancel a handler, called back from ``CommandHandler.cancel``.
-    private func cancel(_ handler: any CommandHandler) {
-        // multiple actors are coming back here, let's lock
-        keepAliveLock.withLock {
-            keepAlive.removeAll { $0.id == handler.id }
-        }
     }
 }

@@ -25,12 +25,12 @@ final class CommandKitTests: XCTestCase {
         var message = ""
 
         // when we register a handler for a command
-        processor.handle(TestCommand.self) {
+        let sink = processor.handle(TestCommand.self).sink {
             message = $0.message
         }
         // the the command is handled
         await processor.post(TestCommand())
-        await processor.drainStop()
+        await sink.drainStop()
 
         XCTAssertEqual(message, "test")
     }
@@ -42,16 +42,17 @@ final class CommandKitTests: XCTestCase {
         var messages: [String] = []
 
         // when we register handlers
-        processor.handle(TestCommand.self) {
+        let test = processor.handle(TestCommand.self).sink {
             messages.append($0.message)
         }
-        processor.handle(FunCommand.self) {
+        let fun = processor.handle(FunCommand.self).sink {
             messages.append($0.message)
         }
         // the the command is handled
         await processor.post(TestCommand())
         await processor.post(FunCommand())
-        await processor.drainStop()
+        await test.drainStop()
+        await fun.drainStop()
 
         XCTAssertTrue(messages.contains(where: { $0 == "test" }))
         XCTAssertTrue(messages.contains(where: { $0 == "fun" }))
@@ -66,10 +67,10 @@ final class CommandKitTests: XCTestCase {
         var messages: [String] = []
 
         // when we register handlers
-        processor.handle(FunCommand.self) {
+        processor.handle(FunCommand.self).sink{
             messages.append($0.message)
         }
-        processor.handle(UndoFunCommand.self) { cmd in
+        let undo = processor.handle(UndoFunCommand.self).sink { cmd in
             messages.removeAll(where: {$0 == cmd.message })
         }
         // the the command is handled
@@ -85,7 +86,7 @@ final class CommandKitTests: XCTestCase {
         while processor.enqueueCount < 2 {
             try await Task.sleep(for: .seconds(1))
         }
-        await processor.drainStop()
+        await undo.drainStop()
         // then the command is undone
         XCTAssertFalse(messages.contains(where: { $0 == "fun" }))
     }

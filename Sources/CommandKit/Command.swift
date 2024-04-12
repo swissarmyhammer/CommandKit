@@ -9,6 +9,12 @@ import Foundation
 public protocol Command: Codable, Sendable {
 }
 
+extension Command {
+    static var oid: ObjectIdentifier {
+        get { return ObjectIdentifier(self) }
+    }
+}
+
 /// Combines a command and its reverse that will undo it.
 public struct UndoableCommand {
     let doCommand: Command

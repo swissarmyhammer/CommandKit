@@ -6,7 +6,7 @@ import Observation
 /// Individual ``Command`` instances are submitted, and then dispatched to zero or more ``CommandHandler``
 /// instances asynchronously, allowing highly parallel processing.
 ///
-/// This means that the order you call ``handle``  does not matter when you have multiple handlers for a ``Command``.
+/// This means that the order you call ``handle(_:_:)``  does not matter when you have multiple handlers for a ``Command``.
 ///
 ///
 @Observable
@@ -33,9 +33,9 @@ public class CommandProcessor {
     ///
     /// This returns immediately. Hang on to the return value if you with to cancel this command in the future.
     ///
-    /// You can call ``handle`` in any order, each resulting ``CommandHandler`` is an independent actor and asynchronous.
-    /// For any given call to ``handle``, the resulting ``CommandHandler`` is a sequential actor, meaning it will process the commands
-    /// in the order that they are supplied with ``post``.
+    /// You can call `handle` in any order, each resulting ``CommandHandler`` is an independent actor and asynchronous.
+    /// For any given call to `handle`, the resulting ``CommandHandler`` is a sequential actor, meaning it will process the commands
+    /// in the order that they are supplied with ``post(_:undoCommand:)-9sq0n``.
     ///
     /// So a given command will run:
     /// - parallel across handlers
@@ -60,7 +60,7 @@ public class CommandProcessor {
     ///
     /// Posting a command is one way from the caller and returns immediately. The actual command
     /// handling execution is asynchonously handled by each ``CommandHandler`` that has been installled
-    /// via ``handle``.
+    /// via ``handle(_:_:)``.
     ///
     /// Undo support works via a `command` and a paired reversing `undoCommand`.  This integrates with the
     /// Foundation supplied `UndoManager` via the ``undoManager`` property -- which you need to set
@@ -75,7 +75,7 @@ public class CommandProcessor {
         }
     }
 
-    /// Async version of ``post``.
+    /// Async version of ``post(_:undoCommand:)-9sq0n``.
     public func post(_ command: any Command, undoCommand: Command? = nil) async {
         await wrapUndo(.init(doCommand: command, undoCommand: undoCommand))
     }
@@ -83,7 +83,7 @@ public class CommandProcessor {
     /// Await all pending commands to finish processing, remove all handlers, and stop.
     ///
     /// Once called, this ``CommandProcessor`` is in a completely reset state and will not process commands
-    /// again unless you make subsequent calls to ``handle``
+    /// again unless you make subsequent calls to ``handle(_:_:)``
     public func drainStop() async {
         // snapshot, we'll be mutating
         for handler in keepAlive.map({ $0 }) {

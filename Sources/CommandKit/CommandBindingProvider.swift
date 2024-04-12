@@ -1,7 +1,7 @@
 import Observation
 import SwiftUI
 
-/// Bind to an ``Observable`` by `KeyPath`, providing a wrapped view and a ``Command`` to post on change.
+/// Bind to an `Observable` by `KeyPath`, providing a wrapped view and a ``Command`` to post on change.
 ///
 /// Use this in SwiftUI views to connect property editing to the command processor. You won't need to explicitly
 /// post the command. You just need to return a new command instance.

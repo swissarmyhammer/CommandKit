@@ -47,16 +47,16 @@ public class CommandProcessor {
     ///
     /// - Returns: a channel of ``Command`` instances.
     @discardableResult
-    public func handle<CommandType: Command>(_ forType: CommandType.Type) -> AsyncChannel<CommandType> {
-        let channel = AsyncChannel<CommandType>()
+    public func handle<CommandType: Command>(_ forType: CommandType.Type) -> CommandHandler<CommandType> {
+        let handler = CommandHandler<CommandType>()
         // a little parallel safety protecting the handler keep alive buffer
         keepAliveLock.withLock {
-            var channels = self.keepAlive[CommandType.oid] ?? []
-            channels.append(channel)
+            var handlers = self.keepAlive[CommandType.oid] ?? []
+            handlers.append(handler)
             // this is registering the channel for multicast on post
-            keepAlive[CommandType.oid] = channels
+            keepAlive[CommandType.oid] = handlers
         }
-        return channel
+        return handler
     }
 
     /// Post a new command to process, allowing all handlers a chance to act.
@@ -91,17 +91,17 @@ public class CommandProcessor {
     ///     - command: seach for handlers of this command
     ///
     /// - Returns: A snapshot list of handlers ready to process `command`.
-    public func handlersFor<CommandType: Command>(_ command: CommandType) -> [AsyncChannel<CommandType>] {
+    public func handlersFor<CommandType: Command>(_ command: CommandType) -> [CommandHandler<CommandType>] {
         // make a filtered copy inside a lock
         return keepAliveLock.withLock {
-            (self.keepAlive[CommandType.oid] ?? []).compactMap { $0 as? AsyncChannel<CommandType> }
+            (self.keepAlive[CommandType.oid] ?? []).compactMap { $0 as? CommandHandler<CommandType> }
         }
     }
 
     /// Queue up the command to its handlers.
     private func enqueue<CommandType: Command>(_ command: CommandType) async {
         for handler in handlersFor(command) {
-            await handler.send(command)
+            await handler.enqueue(command)
         }
         enqueueCount += 1
     }

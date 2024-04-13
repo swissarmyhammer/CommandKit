@@ -13,15 +13,13 @@ import os
 ///
 @Observable
 public class CommandProcessor {
-    /// Each command processor is named for logging.
-    let name: String
 
     /// Logger for debugging
     let logger: Logger
+    let tag = String.randomEmoji()
 
     init(name: String = "main") {
-        self.name = "main"
-        logger = Logger(subsystem: Bundle.main.bundleIdentifier!, category: name)
+        logger = Logger(subsystem: Bundle.main.bundleIdentifier!, category: "CommandProcessor \(name)")
     }
 
     /// The main command processor, a singleton for convenient use in SwiftUI and RealityKit.
@@ -56,8 +54,14 @@ public class CommandProcessor {
     ///
     /// - Returns: a channel of ``Command`` instances.
     @discardableResult
-    public func handle<CommandType: Command>(_ forType: CommandType.Type) -> CommandHandler<CommandType> {
-        let handler = CommandHandler<CommandType>()
+    public func handle<CommandType: Command>(
+        _ forType: CommandType.Type,
+        file: String = #file,
+        line: UInt32 = #line
+    ) -> CommandHandler<CommandType> {
+        let location = SourceLocation(file: file, line: line)
+        logger.info("\(self.tag) handle \(forType) from \(location)")
+        let handler = CommandHandler<CommandType>(location)
         // a little parallel safety protecting the handler keep alive buffer
         keepAliveLock.withLock {
             var handlers = self.keepAlive[CommandType.typeId] ?? []
@@ -100,7 +104,7 @@ public class CommandProcessor {
             (self.keepAlive[commandToRun.typeId] ?? []).compactMap { $0 }
         }
         let runName = "\(commandToRun)"
-        logger.trace("enqueue \(runName) from \(inProcess.commandSource) to \(handlersFor.count, align: .right(columns: 4)) handlers")
+        logger.trace("\(self.tag) enqueue \(runName) from \(inProcess.commandSource) to \(handlersFor.count, align: .right(columns: 4)) handlers")
         for handler in handlersFor {
             await handler.enqueue(.process(command: commandToRun, source: inProcess.commandSource))
         }

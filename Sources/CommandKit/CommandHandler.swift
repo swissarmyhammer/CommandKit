@@ -24,10 +24,12 @@ public final class CommandHandler<CommandType: Command>:
 
     /// Each handler has individual identification.
     public let id = UUID()
+    let from: SourceLocation
 
     private let channel: AsyncChannel<CommandType>
 
-    internal init() {
+    internal init(_ from: SourceLocation) {
+        self.from = from
         channel = AsyncChannel<CommandType>()
     }
 

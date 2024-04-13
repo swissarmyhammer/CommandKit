@@ -29,19 +29,7 @@ extension Command {
     }
 }
 
-/// Track down where a command came from
-struct CommandSource: Codable, CustomDebugStringConvertible, CustomStringConvertible {
-    /// Source file that generated the command.
-    let file: String
-    /// Source line that generated the command.
-    let line: UInt32
-    var debugDescription: String {
-        return "\(file):\(line)"
-    }
-    var description: String {
-        return "\(file):\(line)"
-    }
-}
+
 
 /// A command that is in process, with runtime metadata.
 struct CommandInProcess<CommandType: Command>: Identifiable, Codable {
@@ -52,7 +40,7 @@ struct CommandInProcess<CommandType: Command>: Identifiable, Codable {
     /// Original posting time for the command.
     let postedAt: Date
     /// Source origin.
-    let commandSource: CommandSource
+    let commandSource: SourceLocation
 
     init(command: CommandType, file: String, line: UInt32) {
         self.id = UUID()
@@ -73,5 +61,5 @@ struct CommandInProcess<CommandType: Command>: Identifiable, Codable {
 /// This is not generic as it does not need to be codable.
 enum CommandInQueue {
     case finish
-    case process(command: any Command, source: CommandSource)
+    case process(command: any Command, source: SourceLocation)
 }

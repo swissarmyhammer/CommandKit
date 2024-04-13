@@ -36,6 +36,8 @@ public extension AsyncSequence {
     /// - Returns: A ``Cancellable`` that lets you end processing and finish the sequence.
     @discardableResult
     func sink(_ closure: @escaping (Element) async -> Void, file: String = #file, line: UInt32 = #line) -> Cancellable {
+        let location = SourceLocation(file: file, line: line)
+        let tag = String.randomEmoji()
         let logger = Logger(subsystem: Bundle.main.bundleIdentifier!, category: "sink \(Element.self)")
         let channel = AsyncChannel<Element>()
         // pump elements along, this creates a place to cancel and consume errors
@@ -50,18 +52,18 @@ public extension AsyncSequence {
                 channel.finish()
             } catch {
                 // this is a non-throwing sink, errors are simply consumed
-                Logger().error("`sink` ends in error: \(error).")
+                Logger().error("`\(tag) sink` ends in error: \(error).")
             }
         }
         // run loop for the closure
         let runLoop = Task {
-            logger.info("runLoop starting \(Element.self)")
+            logger.info("\(tag) runLoop starting \(Element.self) from \(location)")
             for await element in channel {
-                logger.trace("handling \(Element.self) at \(file):\(line)")
+                logger.trace("\(tag) handling \(Element.self) from \(location)")
                 await closure(element)
-                logger.trace("handled \(Element.self)")
+                logger.trace("\(tag) handled \(Element.self)")
             }
-            logger.info("runLoop complete \(Element.self)")
+            logger.info("\(tag) runLoop complete \(Element.self)")
         }
         return Sink<Element>(pump: pump, runLoop: runLoop, channel: channel)
     }

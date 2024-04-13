@@ -3,18 +3,19 @@ import Foundation
 import XCTest
 
 struct TestCommand: Command {
-    var id = UUID()
     var message = "test"
 }
 
-struct FunCommand: Command {
-    var id = UUID()
+struct FunCommand: UndoableCommand {
+    var undoCommand: Command {
+        UndoFunCommand(message: message)
+    }
+
     var message = "fun"
 }
 
 struct UndoFunCommand: Command {
-    var id = UUID()
-    var message = "fun"
+    let message: String
 }
 
 final class CommandKitTests: XCTestCase {
@@ -57,7 +58,7 @@ final class CommandKitTests: XCTestCase {
         XCTAssertTrue(messages.contains(where: { $0 == "test" }))
         XCTAssertTrue(messages.contains(where: { $0 == "fun" }))
     }
-    
+
     func testUndo() async throws {
         // given a command processor
         let processor = CommandProcessor()
@@ -67,18 +68,19 @@ final class CommandKitTests: XCTestCase {
         var messages: [String] = []
 
         // when we register handlers
-        processor.handle(FunCommand.self).sink{
+        let doer = processor.handle(FunCommand.self).sink {
             messages.append($0.message)
         }
         let undo = processor.handle(UndoFunCommand.self).sink { cmd in
-            messages.removeAll(where: {$0 == cmd.message })
+            messages.removeAll(where: { $0 == cmd.message })
         }
         // the the command is handled
-        await processor.post(FunCommand(), undoCommand: UndoFunCommand())
+        await processor.post(FunCommand())
         // spin away for asynch handling
         while processor.enqueueCount < 1 {
             try await Task.sleep(for: .seconds(1))
         }
+        await doer.drainStop()
         XCTAssertTrue(messages.contains(where: { $0 == "fun" }))
         // and then we undo
         processor.undoManager?.undo()

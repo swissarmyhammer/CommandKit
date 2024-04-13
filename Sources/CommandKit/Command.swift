@@ -25,15 +25,21 @@ extension Command {
 }
 
 /// A command that is in process, with runtime metadata.
-struct CommandInProcess: Identifiable {
+struct CommandInProcess<CommandType: Command>: Identifiable {
     /// Each command in process has an individual identifier.
     let id: UUID = UUID()
     /// Original posting time for the command.
     let postedAt: Date = Date()
     /// The command being processed.
-    let command: Command
+    let command: CommandType
     /// Source file that generated the command.
     let file: String
     /// Source line that generated the command.
     let line: UInt32
+    
+    init(command: CommandType, file: String, line: UInt32) {
+        self.command = command
+        self.file = file
+        self.line = line
+    }
 }

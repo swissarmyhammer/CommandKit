@@ -72,7 +72,7 @@ public class CommandProcessor {
     /// - Parameters:
     ///     - command: the data to drive a single unit of work
     ///     - undoCommand: the data to reverse the work done by `command`
-    public func post(_ command: any Command, file: String = #file, line: UInt32 = #line) {
+    public func post<CommandType: Command>(_ command: CommandType, file: String = #file, line: UInt32 = #line) {
         Task {
             await self.wrapUndo(.init(command: command, file: file, line: line))
         }
@@ -81,7 +81,7 @@ public class CommandProcessor {
     /// Async version of ``post(_:undoCommand:)-9sq0n``.
     ///
     /// This will return after the `command` is actually enqueued.
-    public func post(_ command: any Command, file: String = #file, line: UInt32 = #line) async {
+    public func post<CommandType: Command>(_ command: CommandType, file: String = #file, line: UInt32 = #line) async {
         await wrapUndo(.init(command: command, file: file, line: line))
     }
 
@@ -109,7 +109,7 @@ public class CommandProcessor {
     /// Enqueue a single command, handing it off to each installed handler queue.
     ///
     /// This does not return until the ``Command`` is submitted to each potential ``CommandHandler``.
-    private func wrapUndo(_ inProcess: CommandInProcess) async {
+    private func wrapUndo<CommandType: Command>(_ inProcess: CommandInProcess<CommandType>) async {
        // here is actual undo
         if let undoCommand = (inProcess.command as? UndoableCommand)?.undoCommand {
             DispatchQueue.main.sync {

@@ -31,6 +31,7 @@ final class CommandKitTests: XCTestCase {
         }
         // the the command is handled
         await processor.post(TestCommand())
+        await processor.finish()
         await sink.drainStop()
 
         XCTAssertEqual(message, "test")
@@ -52,6 +53,7 @@ final class CommandKitTests: XCTestCase {
         // the the command is handled
         await processor.post(TestCommand())
         await processor.post(FunCommand())
+        await processor.finish()
         await test.drainStop()
         await fun.drainStop()
 
@@ -77,18 +79,16 @@ final class CommandKitTests: XCTestCase {
         // the the command is handled
         await processor.post(FunCommand())
         // spin away for asynch handling
-        while processor.enqueueCount < 1 {
+        while messages.count < 1 {
             try await Task.sleep(for: .seconds(1))
         }
-        await doer.drainStop()
-        XCTAssertTrue(messages.contains(where: { $0 == "fun" }))
+        XCTAssertTrue(messages.contains(where: { $0 == "fun" }), "was \(messages)")
         // and then we undo
         processor.undoManager?.undo()
         // spin away for asynch handling
-        while processor.enqueueCount < 2 {
+        while messages.count > 0 {
             try await Task.sleep(for: .seconds(1))
         }
-        await undo.drainStop()
         // then the command is undone
         XCTAssertFalse(messages.contains(where: { $0 == "fun" }))
     }

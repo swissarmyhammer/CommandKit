@@ -21,20 +21,38 @@ public protocol UndoableCommand: Command, Codable, Sendable {
 extension Command {
     /// Used for dictionary keys.
     static var typeId: ObjectIdentifier { return ObjectIdentifier(Self.self) }
+    
+    
+    /// Used for dictionary keys.
+    var typeId: ObjectIdentifier {
+        return ObjectIdentifier(Self.self)
+    }
+}
+
+/// Track down where a command came from
+struct CommandSource: Codable, CustomDebugStringConvertible, CustomStringConvertible {
+    /// Source file that generated the command.
+    let file: String
+    /// Source line that generated the command.
+    let line: UInt32
+    var debugDescription: String {
+        return "\(file):\(line)"
+    }
+    var description: String {
+        return "\(file):\(line)"
+    }
 }
 
 /// A command that is in process, with runtime metadata.
 struct CommandInProcess<CommandType: Command>: Identifiable, Codable {
     /// Each command in process has an individual identifier.
     let id: UUID
-    /// Original posting time for the command.
-    let postedAt: Date
     /// The command being processed.
     let command: CommandType
-    /// Source file that generated the command.
-    let file: String
-    /// Source line that generated the command.
-    let line: UInt32
+    /// Original posting time for the command.
+    let postedAt: Date
+    /// Source origin.
+    let commandSource: CommandSource
 
     init(command: CommandType, file: String, line: UInt32) {
         self.id = UUID()
@@ -43,11 +61,17 @@ struct CommandInProcess<CommandType: Command>: Identifiable, Codable {
         
         // conditional debug storage -- this will save transmission size
         #if DEBUG
-        self.file = file
-        self.line = line
+        self.commandSource = .init(file: file, line: line)
         #else
-        self.file = ""
-        self.line = 0
+        self.commandSource = .init(file: "", line: 0)
         #endif
     }
+}
+
+/// A command that is in queue.
+///
+/// This is not generic as it does not need to be codable.
+enum CommandInQueue {
+    case finish
+    case process(command: any Command, source: CommandSource)
 }

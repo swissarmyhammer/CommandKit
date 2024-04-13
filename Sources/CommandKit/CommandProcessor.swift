@@ -1,6 +1,7 @@
 import AsyncAlgorithms
 import Foundation
 import Observation
+import os
 
 /// Submit individual commands for asynchronous processing.
 ///
@@ -12,11 +13,19 @@ import Observation
 ///
 @Observable
 public class CommandProcessor {
+    /// Each command processor is named for logging.
+    let name: String
+
+    /// Logger for debugging
+    let logger: Logger
+
+    init(name: String = "main") {
+        self.name = "main"
+        logger = Logger(subsystem: Bundle.main.bundleIdentifier!, category: name)
+    }
+
     /// The main command processor, a singleton for convenient use in SwiftUI and RealityKit.
     public static let main = CommandProcessor()
-
-    /// This counter is used for unit tests.
-    internal var enqueueCount = 0
 
     /// Connect to a Foundation UndoManager to enable undo support.
     ///
@@ -28,7 +37,7 @@ public class CommandProcessor {
     private let keepAliveLock = NSLock()
 
     /// Keep track of all handler channels.
-    private var keepAlive: [ObjectIdentifier: [Any]] = [:]
+    private var keepAlive: [ObjectIdentifier: [EnqueuesCommands]] = [:]
 
     /// Create a new command handling channel that you should end with `sink`.
     ///
@@ -85,32 +94,23 @@ public class CommandProcessor {
         await wrapUndo(.init(command: command, file: file, line: line))
     }
 
-    /// Snapshot the list of handlers for a command.
-    ///
-    /// - Parameters:
-    ///     - command: seach for handlers of this command
-    ///
-    /// - Returns: A snapshot list of handlers ready to process `command`.
-    public func handlersFor<CommandType: Command>(_ command: CommandType) -> [CommandHandler<CommandType>] {
-        // make a filtered copy inside a lock
-        return keepAliveLock.withLock {
-            (self.keepAlive[CommandType.typeId] ?? []).compactMap { $0 as? CommandHandler<CommandType> }
-        }
-    }
-
     /// Queue up the command to its handlers.
-    private func enqueue<CommandType: Command>(_ command: CommandType) async {
-        for handler in handlersFor(command) {
-            await handler.enqueue(command)
+    private func enqueue<CommandType: Command>(_ inProcess: CommandInProcess<CommandType>, _ commandToRun: any Command) async {
+        let handlersFor = keepAliveLock.withLock {
+            (self.keepAlive[commandToRun.typeId] ?? []).compactMap { $0 }
         }
-        enqueueCount += 1
+        let runName = "\(commandToRun)"
+        logger.trace("enqueue \(runName) from \(inProcess.commandSource) to \(handlersFor.count, align: .right(columns: 4)) handlers")
+        for handler in handlersFor {
+            await handler.enqueue(.process(command: commandToRun, source: inProcess.commandSource))
+        }
     }
 
     /// Enqueue a single command, handing it off to each installed handler queue.
     ///
     /// This does not return until the ``Command`` is submitted to each potential ``CommandHandler``.
     private func wrapUndo<CommandType: Command>(_ inProcess: CommandInProcess<CommandType>) async {
-       // here is actual undo
+        // here is actual undo
         if let undoCommand = (inProcess.command as? UndoableCommand)?.undoCommand {
             DispatchQueue.main.sync {
                 // undo in a group so we get a nice atomic undo
@@ -120,19 +120,35 @@ public class CommandProcessor {
                     if let redoCommand = (undoCommand as? UndoableCommand)?.undoCommand {
                         commandProcessor.undoManager?.registerUndo(withTarget: commandProcessor) { commandProcessor in
                             Task {
-                                await commandProcessor.enqueue(redoCommand)
+                                // carry along the same debugging information
+                                await commandProcessor.enqueue(inProcess, redoCommand)
                             }
                         }
                     }
                     // queue up undo processing
                     Task {
-                        await commandProcessor.enqueue(undoCommand)
+                        // carry along the same debugging information
+                        await commandProcessor.enqueue(inProcess, undoCommand)
                     }
                 }
                 undoManager?.endUndoGrouping()
             }
         }
         // queue up the initial 'do'
-        await enqueue(inProcess.command)
+        await enqueue(inProcess, inProcess.command)
+    }
+
+    /// Finish off every registered handler.
+    ///
+    /// When this is complete, all handlers will be removed.
+    ///
+    /// You can install new handlers with ``handle(_:)``.
+    public func finish() async {
+        for handlers in keepAlive.values {
+            for handler in handlers {
+                await handler.enqueue(.finish)
+            }
+        }
+        keepAlive.removeAll()
     }
 }

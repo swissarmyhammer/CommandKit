@@ -1,23 +1,31 @@
 import AsyncAlgorithms
+import Foundation
 import os
 
-fileprivate struct Sink<Element>: Cancellable {
+/// Provides the ability to be cancelled.
+public protocol Cancellable {
+    /// Ask for cancellation at the next available opportunity.
+    func cancel()
+
+    /// Await all pending work completion, and then become inactive.
+    func drainStop() async
+}
+
+private struct Sink<Element>: Cancellable {
     fileprivate let pump: Task<Void, Never>
     fileprivate let runLoop: Task<Void, Never>
     fileprivate let channel: AsyncChannel<Element>
 
     func cancel() {
-        channel.finish()
         pump.cancel()
     }
 
     func drainStop() async {
-        channel.finish()
         let _ = await runLoop.result
     }
 }
 
-extension AsyncSequence {
+public extension AsyncSequence {
     /// Consume every element in the sequence with a closure.
     ///
     /// `sink` is an endcap that comsumes every element in the sequence.
@@ -27,7 +35,8 @@ extension AsyncSequence {
     ///
     /// - Returns: A ``Cancellable`` that lets you end processing and finish the sequence.
     @discardableResult
-    public func sink(_ closure: @escaping (Element) async -> Void) -> Cancellable {
+    func sink(_ closure: @escaping (Element) async -> Void, file: String = #file, line: UInt32 = #line) -> Cancellable {
+        let logger = Logger(subsystem: Bundle.main.bundleIdentifier!, category: "sink \(Element.self)")
         let channel = AsyncChannel<Element>()
         // pump elements along, this creates a place to cancel and consume errors
         let pump = Task {
@@ -38,6 +47,7 @@ extension AsyncSequence {
                     }
                     await channel.send(element)
                 }
+                channel.finish()
             } catch {
                 // this is a non-throwing sink, errors are simply consumed
                 Logger().error("`sink` ends in error: \(error).")
@@ -45,9 +55,13 @@ extension AsyncSequence {
         }
         // run loop for the closure
         let runLoop = Task {
+            logger.info("runLoop starting \(Element.self)")
             for await element in channel {
+                logger.trace("handling \(Element.self) at \(file):\(line)")
                 await closure(element)
+                logger.trace("handled \(Element.self)")
             }
+            logger.info("runLoop complete \(Element.self)")
         }
         return Sink<Element>(pump: pump, runLoop: runLoop, channel: channel)
     }

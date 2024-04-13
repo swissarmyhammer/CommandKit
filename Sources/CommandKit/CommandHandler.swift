@@ -2,13 +2,8 @@
 import AsyncAlgorithms
 import Foundation
 
-/// Provides the ability to be cancelled.
-public protocol Cancellable {
-    /// Ask for cancellation at the next available opportunity.
-    func cancel()
-
-    /// Await all pending work completion, and then become inactive.
-    func drainStop() async
+protocol EnqueuesCommands {
+    func enqueue(_ item: CommandInQueue) async
 }
 
 /// Provides the actual *doing* for a ``Command``.
@@ -16,8 +11,9 @@ public final class CommandHandler<CommandType: Command>:
     Sendable,
     AsyncSequence,
     Identifiable,
-    Hashable {
-
+    Hashable,
+    EnqueuesCommands
+{
     public static func == (lhs: CommandHandler<CommandType>, rhs: CommandHandler<CommandType>) -> Bool {
         lhs.id == rhs.id
     }
@@ -36,8 +32,15 @@ public final class CommandHandler<CommandType: Command>:
     }
 
     /// Queue up a command into this handler.
-    internal func enqueue(_ command: CommandType) async {
-        await channel.send(command)
+    func enqueue(_ item: CommandInQueue) async {
+        switch item {
+        case .finish:
+            channel.finish()
+        case let .process(command, _):
+            if let handle = command as? CommandType {
+                await channel.send(handle)
+            }
+        }
     }
 
     /// Does this handler handle a specific command?
@@ -50,7 +53,7 @@ public final class CommandHandler<CommandType: Command>:
     }
 
     public typealias Element = CommandType
-   
+
     /// An iterable asynchronous sequence of the commands qeueued to this handler. Sink this!
     public func makeAsyncIterator() -> AsyncChannel<CommandType>.Iterator {
         channel.makeAsyncIterator()

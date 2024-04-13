@@ -9,14 +9,31 @@ import Foundation
 public protocol Command: Codable, Sendable {
 }
 
-extension Command {
-    static var oid: ObjectIdentifier {
-        get { return ObjectIdentifier(self) }
-    }
+/// Adopt this protocol to provide a command with an undo ability.
+public protocol UndoableCommand: Command, Codable, Sendable {
+    /// A command that reverses or undoes the overall command.
+    ///
+    /// This is built from the same stored data as the 'original' command as a property
+    /// so that you include all the needed data up front -- that way you don't accidentally
+    /// leak in extra runtime state.
+    var undoCommand: Command { get }
 }
 
-/// Combines a command and its reverse that will undo it.
-public struct UndoableCommand {
-    let doCommand: Command
-    let undoCommand: Command?
+extension Command {
+    /// Used for dictionary keys.
+    static var typeId: ObjectIdentifier { return ObjectIdentifier(Self.self) }
+}
+
+/// A command that is in process, with runtime metadata.
+struct CommandInProcess: Identifiable {
+    /// Each command in process has an individual identifier.
+    let id: UUID = UUID()
+    /// Original posting time for the command.
+    let postedAt: Date = Date()
+    /// The command being processed.
+    let command: Command
+    /// Source file that generated the command.
+    let file: String
+    /// Source line that generated the command.
+    let line: UInt32
 }

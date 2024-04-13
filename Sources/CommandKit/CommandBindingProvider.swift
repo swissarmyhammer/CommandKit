@@ -24,7 +24,6 @@ public struct CommandBindingProvider<Observed, Value, WrappedView>: View
 
     private var wrappedView: (Binding<Value>) -> WrappedView
     private var onChangeCommand: ChangeCommandClosure?
-    private var onUndoCommand: ChangeCommandClosure?
     private var observable: Observed
     private var bindTo: KeyPath<Observed, Value>
 
@@ -35,14 +34,12 @@ public struct CommandBindingProvider<Observed, Value, WrappedView>: View
         _ observable: Observed,
         bindTo: WritableKeyPath<Observed, Value>,
         @ViewBuilder wrappedView: @escaping (Binding<Value>) -> WrappedView,
-        onChangeCommand: ChangeCommandClosure?,
-        onUndoCommand: ChangeCommandClosure?
+        onChangeCommand: ChangeCommandClosure?
     ) {
         self.observable = observable
         self.bindTo = bindTo
         self.wrappedView = wrappedView
         self.onChangeCommand = onChangeCommand
-        self.onUndoCommand = onUndoCommand
     }
 
     var interceptedBinding: Binding<Value> {
@@ -58,8 +55,7 @@ public struct CommandBindingProvider<Observed, Value, WrappedView>: View
             }
             // build the command and post it for processing
             if let changeCommand = onChangeCommand?((observed: self.observable, oldValue: currentValue, newValue: newValue)) {
-                let undoCommand = onUndoCommand?((observed: self.observable, oldValue: currentValue, newValue: newValue))
-                commandProcessor.post(changeCommand, undoCommand: undoCommand)
+                commandProcessor.post(changeCommand)
             }
         }
     }

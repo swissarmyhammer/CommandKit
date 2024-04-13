@@ -51,10 +51,10 @@ public class CommandProcessor {
         let handler = CommandHandler<CommandType>()
         // a little parallel safety protecting the handler keep alive buffer
         keepAliveLock.withLock {
-            var handlers = self.keepAlive[CommandType.oid] ?? []
+            var handlers = self.keepAlive[CommandType.typeId] ?? []
             handlers.append(handler)
             // this is registering the channel for multicast on post
-            keepAlive[CommandType.oid] = handlers
+            keepAlive[CommandType.typeId] = handlers
         }
         return handler
     }
@@ -72,17 +72,17 @@ public class CommandProcessor {
     /// - Parameters:
     ///     - command: the data to drive a single unit of work
     ///     - undoCommand: the data to reverse the work done by `command`
-    public func post(_ command: any Command, undoCommand: Command? = nil) {
+    public func post(_ command: any Command, file: String = #file, line: UInt32 = #line) {
         Task {
-            await self.wrapUndo(.init(doCommand: command, undoCommand: undoCommand))
+            await self.wrapUndo(.init(command: command, file: file, line: line))
         }
     }
 
     /// Async version of ``post(_:undoCommand:)-9sq0n``.
     ///
     /// This will return after the `command` is actually enqueued.
-    public func post(_ command: any Command, undoCommand: Command? = nil) async {
-        await wrapUndo(.init(doCommand: command, undoCommand: undoCommand))
+    public func post(_ command: any Command, file: String = #file, line: UInt32 = #line) async {
+        await wrapUndo(.init(command: command, file: file, line: line))
     }
 
     /// Snapshot the list of handlers for a command.
@@ -94,7 +94,7 @@ public class CommandProcessor {
     public func handlersFor<CommandType: Command>(_ command: CommandType) -> [CommandHandler<CommandType>] {
         // make a filtered copy inside a lock
         return keepAliveLock.withLock {
-            (self.keepAlive[CommandType.oid] ?? []).compactMap { $0 as? CommandHandler<CommandType> }
+            (self.keepAlive[CommandType.typeId] ?? []).compactMap { $0 as? CommandHandler<CommandType> }
         }
     }
 
@@ -109,24 +109,19 @@ public class CommandProcessor {
     /// Enqueue a single command, handing it off to each installed handler queue.
     ///
     /// This does not return until the ``Command`` is submitted to each potential ``CommandHandler``.
-    private func wrapUndo(_ command: UndoableCommand) async {
-        // undo in a group so we get a nice atomic undo
-        DispatchQueue.main.sync {
-            undoManager?.beginUndoGrouping()
-        }
-        defer {
+    private func wrapUndo(_ inProcess: CommandInProcess) async {
+       // here is actual undo
+        if let undoCommand = (inProcess.command as? UndoableCommand)?.undoCommand {
             DispatchQueue.main.sync {
-                undoManager?.endUndoGrouping()
-            }
-        }
-        // here is actual undo
-        if let undoCommand = command.undoCommand {
-            DispatchQueue.main.sync {
+                // undo in a group so we get a nice atomic undo
+                undoManager?.beginUndoGrouping()
                 undoManager?.registerUndo(withTarget: self) { commandProcessor in
                     // this is the 'redo' which re-runs the original command
-                    commandProcessor.undoManager?.registerUndo(withTarget: commandProcessor) { commandProcessor in
-                        Task {
-                            await commandProcessor.enqueue(command.doCommand)
+                    if let redoCommand = (undoCommand as? UndoableCommand)?.undoCommand {
+                        commandProcessor.undoManager?.registerUndo(withTarget: commandProcessor) { commandProcessor in
+                            Task {
+                                await commandProcessor.enqueue(redoCommand)
+                            }
                         }
                     }
                     // queue up undo processing
@@ -134,9 +129,10 @@ public class CommandProcessor {
                         await commandProcessor.enqueue(undoCommand)
                     }
                 }
+                undoManager?.endUndoGrouping()
             }
         }
         // queue up the initial 'do'
-        await enqueue(command.doCommand)
+        await enqueue(inProcess.command)
     }
 }

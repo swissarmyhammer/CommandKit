@@ -1,13 +1,13 @@
 import Observation
 import SwiftUI
 
-/// Bind to an `Observable` by `KeyPath`, providing a wrapped view and a ``Command`` to post on change.
+/// Bind to an `Observable` by `KeyPath`. Show it with a `View`. Change it with a `Command`.
 ///
 /// Use this in SwiftUI views to connect property editing to the command processor. You won't need to explicitly
 /// post the command. You just need to return a new command instance.
 ///
-/// Provide undo support with an `onUndoCommand`, which will be posted to the command processor via the
-/// Foundation provided UndoManager. Redo support is automatically created.
+/// Provide undo support with an ``UndoableCommand``, which will be posted to the command processor via the
+/// Foundation provided UndoManager.
 ///
 /// Handle your provided commands elsewhere, not in the SwiftUI stack.
 /// Good locations include in your Store or directly in your Model objects.

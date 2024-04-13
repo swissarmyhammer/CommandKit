@@ -50,7 +50,8 @@ public final class CommandHandler<CommandType: Command>:
     }
 
     public typealias Element = CommandType
-    
+   
+    /// An iterable asynchronous sequence of the commands qeueued to this handler. Sink this!
     public func makeAsyncIterator() -> AsyncChannel<CommandType>.Iterator {
         channel.makeAsyncIterator()
     }

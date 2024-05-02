@@ -70,10 +70,10 @@ final class CommandKitTests: XCTestCase {
         var messages: [String] = []
 
         // when we register handlers
-        let doer = processor.handle(FunCommand.self).sink {
+        processor.handle(FunCommand.self).sink {
             messages.append($0.message)
         }
-        let undo = processor.handle(UndoFunCommand.self).sink { cmd in
+        processor.handle(UndoFunCommand.self).sink { cmd in
             messages.removeAll(where: { $0 == cmd.message })
         }
         // the the command is handled

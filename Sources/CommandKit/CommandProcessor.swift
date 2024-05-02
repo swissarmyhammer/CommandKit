@@ -13,7 +13,6 @@ import os
 ///
 @Observable
 public class CommandProcessor {
-
     /// Logger for debugging
     let logger: Logger
     let tag = String.randomEmoji()
@@ -104,7 +103,10 @@ public class CommandProcessor {
             (self.keepAlive[commandToRun.typeId] ?? []).compactMap { $0 }
         }
         let runName = "\(commandToRun)"
-        logger.trace("\(self.tag) enqueue \(runName) from \(inProcess.commandSource) to \(handlersFor.count, align: .right(columns: 4)) handlers")
+        if inProcess.command is UnloggedCommand {
+        } else {
+            logger.trace("\(self.tag) enqueue \(runName) from \(inProcess.commandSource) to \(handlersFor.count, align: .right(columns: 4)) handlers")
+        }
         for handler in handlersFor {
             await handler.enqueue(.process(command: commandToRun, source: inProcess.commandSource))
         }

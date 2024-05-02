@@ -59,9 +59,13 @@ public extension AsyncSequence {
         let runLoop = Task {
             logger.info("\(tag) runLoop starting \(Element.self) from \(location)")
             for await element in channel {
-                logger.trace("\(tag) handling \(Element.self) from \(location)")
-                await closure(element)
-                logger.trace("\(tag) handled \(Element.self)")
+                if element is UnloggedCommand {
+                    await closure(element)
+                } else {
+                    logger.trace("\(tag) handling \(Element.self) from \(location)")
+                    await closure(element)
+                    logger.trace("\(tag) handled \(Element.self)")
+                }
             }
             logger.info("\(tag) runLoop complete \(Element.self)")
         }

@@ -63,3 +63,8 @@ enum CommandInQueue {
     case finish
     case process(command: any Command, source: SourceLocation)
 }
+
+/// Marker to not bother to log
+public protocol UnloggedCommand {
+    
+}

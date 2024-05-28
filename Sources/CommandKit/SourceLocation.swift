@@ -1,15 +1,21 @@
 
 
-/// Track down where it came from...
-struct SourceLocation: Codable, CustomDebugStringConvertible, CustomStringConvertible {
+/// Track down where it came from in source code.
+public struct SourceLocation:
+    Codable,
+    CustomDebugStringConvertible,
+    CustomStringConvertible,
+    Sendable
+{
     /// Source file that generated the command.
-    let file: String
+    public let file: String
     /// Source line that generated the command.
-    let line: UInt32
-    var debugDescription: String {
+    public let line: UInt32
+    public var debugDescription: String {
         return "\(file):\(line)"
     }
-    var description: String {
+
+    public var description: String {
         return "\(file):\(line)"
     }
 }

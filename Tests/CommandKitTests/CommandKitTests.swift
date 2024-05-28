@@ -2,7 +2,7 @@
 import Foundation
 import XCTest
 
-struct TestCommand: Command {
+struct TestCommand: Command, Equatable {
     var message = "test"
 }
 
@@ -19,6 +19,42 @@ struct UndoFunCommand: Command {
 }
 
 final class CommandKitTests: XCTestCase {
+    func testMessages() async throws {
+        // given a command processor
+        let processor = CommandProcessor()
+        // and post a command
+        let posted = TestCommand()
+        // a bit later, so we can subscribe
+        Task {
+            try? await Task.sleep(for: .seconds(1))
+            posted.postTo(processor)
+        }
+        // then the command was heard
+        for await message in processor.subscribe() {
+            let heard = try message.asCommand(processor.codec)
+            XCTAssertEqual(posted, heard as! TestCommand)
+            // only need one
+            return
+        }
+    }
+
+    func testMainHandler() async throws {
+        // given the main command processor
+        
+        // when we register a handler for a command
+        var message = ""
+        TestCommand.on() {
+            message = $0.command.message
+        }
+        
+
+        // when a command is invoked on the default processor
+        await TestCommand().invoke()
+
+        // this it was processed
+        XCTAssertEqual(message, "test")
+    }
+
     func testHandler() async throws {
         // given a command processor
         let processor = CommandProcessor()
@@ -26,13 +62,11 @@ final class CommandKitTests: XCTestCase {
         var message = ""
 
         // when we register a handler for a command
-        let sink = processor.handle(TestCommand.self).sink {
-            message = $0.message
+        TestCommand.on(processor) {
+            message = $0.command.message
         }
         // the the command is handled
-        await processor.post(TestCommand())
-        await processor.finish()
-        await sink.drainStop()
+        await TestCommand().invokeOn(processor)
 
         XCTAssertEqual(message, "test")
     }
@@ -44,18 +78,15 @@ final class CommandKitTests: XCTestCase {
         var messages: [String] = []
 
         // when we register handlers
-        let test = processor.handle(TestCommand.self).sink {
-            messages.append($0.message)
+        TestCommand.on(processor) {
+            messages.append($0.command.message)
         }
-        let fun = processor.handle(FunCommand.self).sink {
-            messages.append($0.message)
+        FunCommand.on(processor) {
+            messages.append($0.command.message)
         }
         // the the command is handled
-        await processor.post(TestCommand())
-        await processor.post(FunCommand())
-        await processor.finish()
-        await test.drainStop()
-        await fun.drainStop()
+        await TestCommand().invokeOn(processor)
+        await FunCommand().invokeOn(processor)
 
         XCTAssertTrue(messages.contains(where: { $0 == "test" }))
         XCTAssertTrue(messages.contains(where: { $0 == "fun" }))
@@ -70,18 +101,14 @@ final class CommandKitTests: XCTestCase {
         var messages: [String] = []
 
         // when we register handlers
-        processor.handle(FunCommand.self).sink {
-            messages.append($0.message)
+        FunCommand.on(processor) {
+            messages.append($0.command.message)
         }
-        processor.handle(UndoFunCommand.self).sink { cmd in
-            messages.removeAll(where: { $0 == cmd.message })
+        UndoFunCommand.on(processor) { ctx in
+            messages.removeAll(where: { $0 == ctx.command.message })
         }
         // the the command is handled
-        await processor.post(FunCommand())
-        // spin away for asynch handling
-        while messages.count < 1 {
-            try await Task.sleep(for: .seconds(1))
-        }
+        await FunCommand().invokeOn(processor)
         XCTAssertTrue(messages.contains(where: { $0 == "fun" }), "was \(messages)")
         // and then we undo
         processor.undoManager?.undo()
@@ -91,5 +118,37 @@ final class CommandKitTests: XCTestCase {
         }
         // then the command is undone
         XCTAssertFalse(messages.contains(where: { $0 == "fun" }))
+    }
+    
+    func testOriginOnly() async throws {
+        // given a command processor
+        let processor = CommandProcessor()
+        // when we register a handler
+        var messages: [String] = []
+        TestCommand.on(processor) {
+            messages.append($0.command.message)
+        }
+        // and it is origin only
+        .originOnly()
+        // and we simulate a command from another command processor
+        await processor.forward(command: TestCommand(), header: .init(postedTo: CommandProcessor.main.id))
+        // then no message is collected
+        XCTAssertEqual(messages.count, 0)
+    }
+    
+    func testRemoveOnly() async throws {
+        // given a command processor
+        let processor = CommandProcessor()
+        // when we register a handler
+        var messages: [String] = []
+        TestCommand.on(processor) {
+            messages.append($0.command.message)
+        }
+        // and it is remote only
+        .remoteOnly()
+        // and we invoke it on the same processor
+        await TestCommand().invokeOn(processor)
+        // then no message is collected
+        XCTAssertEqual(messages.count, 0)
     }
 }

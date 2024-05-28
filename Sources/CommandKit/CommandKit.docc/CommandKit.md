@@ -1,6 +1,11 @@
 # ``CommandKit``
 
-Structure your application with the Command Processor pattern. This allows you to separate *what to do* from *how to do it*.
+Structure your application with the Command Processor pattern. 
+This allows you to separate *what to do* from *how to do it*.
+
+Commands and a CommandProcessor provide a structured method for multiuser
+applications. Commands run by one user on their device can be stored, forwared,
+and replayed on another user's device to synchronize state with a ``CommandProcessor/Connection``.
 
 ## Overview
 
@@ -11,7 +16,7 @@ CommandKit has three main concepts:
 
 As an analogy, think of the command line interface at the terminal.
 
-The command you type at the *command line* -- is the ``Command`` -- string data that includes:
+The command you type at the *command line* -- is the ``Command`` -- data-not-code that includes:
 - the name of a program to run
 - the arguments to the program
 
@@ -23,3 +28,5 @@ CommandKit supplies these three concepts and implements them with Swift Concurre
 
 ## Notes
 A ``Command`` is not required to have logic to 'handle itself' as in the classic command pattern, it is just the data that is needed to execute the command.
+
+Use a ``CommandHandler/HandlerClosure`` to provide the actual logic.

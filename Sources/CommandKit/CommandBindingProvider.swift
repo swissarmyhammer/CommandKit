@@ -3,14 +3,17 @@ import SwiftUI
 
 /// Bind to an `Observable` by `KeyPath`. Show it with a `View`. Change it with a `Command`.
 ///
+/// Requires a ``CommandProcessor`` in the SwiftUI `Environment`.
+///
 /// Use this in SwiftUI views to connect property editing to the command processor. You won't need to explicitly
 /// post the command. You just need to return a new command instance.
 ///
 /// Provide undo support with an ``UndoableCommand``, which will be posted to the command processor via the
-/// Foundation provided UndoManager.
+/// Foundation provided `UndoManager`.
 ///
-/// Handle your provided commands elsewhere, not in the SwiftUI stack.
-/// Good locations include in your Store or directly in your Model objects.
+/// Handle your provided commands elsewhere, not in the SwiftUI stack -- too easy to have the command
+/// handlers created over and over!
+/// Good locations for command handlers include in your Store or directly in your Model objects.
 ///
 /// Using a command rather than direct data binding allows you handle the command in multiple locations,
 /// which is useful to synchronize multiple systems, particularly remote / multiplayer / multiuser cases.
@@ -22,20 +25,20 @@ public struct CommandBindingProvider<Observed, Value, WrappedView>: View
     public typealias ChangeTuple = (observed: Observed, oldValue: Value, newValue: Value)
     public typealias ChangeCommandClosure = (ChangeTuple) -> Command
 
+    private var commandProcessor: CommandProcessor
     private var wrappedView: (Binding<Value>) -> WrappedView
     private var onChangeCommand: ChangeCommandClosure?
     private var observable: Observed
     private var bindTo: KeyPath<Observed, Value>
 
-    // undo is provided by the environment
-    @Environment(CommandProcessor.self) private var environmentCommandProcessor: CommandProcessor?
-
     public init(
         _ observable: Observed,
         bindTo: WritableKeyPath<Observed, Value>,
         @ViewBuilder wrappedView: @escaping (Binding<Value>) -> WrappedView,
-        onChangeCommand: ChangeCommandClosure?
+        onChangeCommand: ChangeCommandClosure?,
+        _ commandProcessor: CommandProcessor = CommandProcessor.main
     ) {
+        self.commandProcessor = commandProcessor
         self.observable = observable
         self.bindTo = bindTo
         self.wrappedView = wrappedView
@@ -58,10 +61,6 @@ public struct CommandBindingProvider<Observed, Value, WrappedView>: View
                 commandProcessor.post(changeCommand)
             }
         }
-    }
-
-    private var commandProcessor: CommandProcessor {
-        return environmentCommandProcessor ?? CommandProcessor.main
     }
 
     public var body: some View {

@@ -1,13 +1,13 @@
 # Undo
 
-CommandKit provides structured undo/redo support.
+CommandKit provides structured undo/redo support for SwiftUI
 
 ## Overview
 
 Do, undo, and redo in CommandKit is best thought of as a series of steps:
 
-- A ``Command`` is posted.
-- If the ``Command`` is an ``UndoableCommand`` an undo operation is registered
+- A ``Command`` is invoked.
+- If the ``Command`` is an ``UndoableCommand`` an undo operation is registered with SwiftUI
 - If the user clicks undo, the undo ``Command`` is posted
 - If the ``Command`` that *is* the undo is also ``UndoableCommand``, a redo operation is registered
 

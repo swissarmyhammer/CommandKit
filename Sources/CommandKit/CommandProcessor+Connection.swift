@@ -1,8 +1,25 @@
 import Foundation
+import Observation
+import os
 
-extension CommandProcessor {
+public extension CommandProcessor {
     /// Network command processors on different user's devices.
-    public class Connection: NSObject {
-        
+    @Observable
+    class Connection: NSObject {
+        public enum Mode {
+            case unknown
+            case host
+            case participant
+        }
+
+        public let mode: Mode
+        let logger: Logger
+        let commandProcessor: CommandProcessor
+
+        public init(mode: Mode, logger: Logger, commandProcessor: CommandProcessor) {
+            self.mode = mode
+            self.logger = logger
+            self.commandProcessor = commandProcessor
+        }
     }
 }

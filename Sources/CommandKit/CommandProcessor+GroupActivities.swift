@@ -7,15 +7,8 @@ extension CommandProcessor {
     /// Connect your command processor with a SharePlay group activity.
     public class GroupSessionConnection<Activity: GroupActivity>:
         CommandProcessor.Connection {
-        public enum Mode {
-            case host
-            case participant
-        }
 
-        public let mode: Mode
-        private let logger: Logger
 
-        let commandProcessor: CommandProcessor
         private let session: GroupSession<Activity>
         private let messenger: GroupSessionMessenger
 
@@ -29,11 +22,9 @@ extension CommandProcessor {
                     serviceType: String,
                     mode: Mode = Mode.host,
                     onJoin: @escaping AsyncCallback) {
-            self.commandProcessor = commandProcessor
             self.session = session
             messenger = GroupSessionMessenger(session: session)
-            self.mode = mode
-            logger = Logger(subsystem: "CommandKit", category: "\(commandProcessor.id)/groupactivity")
+            let logger = Logger(subsystem: "CommandKit", category: "\(commandProcessor.id)/groupactivity")
             // pump messages from the command processor to the network -->
             let captureMessenger = messenger
             let captureLogger = logger
@@ -58,7 +49,7 @@ extension CommandProcessor {
                     }
                 }
             }
-            super.init()
+            super.init(mode: mode, logger: logger, commandProcessor: commandProcessor)
             // monitoring state changes
             Task {
                 for try await sessionState in session.$state.values {

@@ -10,18 +10,13 @@ extension CommandProcessor {
         MCNearbyServiceAdvertiserDelegate,
         MCNearbyServiceBrowserDelegate,
         MCSessionDelegate {
-        public enum Mode {
-            case host
-            case participant
-        }
 
-        let commandProcessor: CommandProcessor
+
         let peerID: MCPeerID
         private let serviceAdvertiser: MCNearbyServiceAdvertiser
         private let serviceBrowser: MCNearbyServiceBrowser
         private let session: MCSession
-        public let mode: Mode
-        private let logger: Logger
+
 
         typealias MessagePumpTask = Task<Void, Never>
         let outbound: MessagePumpTask
@@ -37,10 +32,8 @@ extension CommandProcessor {
             serviceType: String,
             mode: Mode = Mode.host,
             onJoin: @escaping AsyncCallback) {
-            self.commandProcessor = commandProcessor
             self.onJoin = onJoin
-            self.mode = mode
-            logger = Logger(subsystem: "CommandKit", category: "\(commandProcessor.id)/multipeer")
+            let logger = Logger(subsystem: "CommandKit", category: "\(commandProcessor.id)/multipeer")
             peerID = .init(displayName: "\(commandProcessor.id)")
             session = MCSession(peer: peerID, securityIdentity: nil, encryptionPreference: .none)
             serviceAdvertiser = MCNearbyServiceAdvertiser(peer: peerID, discoveryInfo: nil, serviceType: serviceType)
@@ -68,13 +61,16 @@ extension CommandProcessor {
             }
             // inbound messages are handled via the session delegate
 
-            super.init()
+            super.init(mode: mode, logger: logger, commandProcessor: commandProcessor)
             session.delegate = self
             serviceAdvertiser.delegate = self
             serviceBrowser.delegate = self
 
             // client server like semantics
             switch mode {
+            case .unknown:
+                // no op
+                assert(true)
             case .host:
                 serviceAdvertiser.startAdvertisingPeer()
             case .participant:

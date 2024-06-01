@@ -6,7 +6,7 @@ public extension CommandProcessor {
     /// Network command processors on different user's devices.
     @Observable
     class Connection: NSObject {
-        public enum Mode {
+        public enum Mode: Codable {
             case unknown
             case host
             case participant

@@ -3,12 +3,11 @@ import Foundation
 import GroupActivities
 import os
 
-extension CommandProcessor {
+public extension CommandProcessor {
     /// Connect your command processor with a SharePlay group activity.
-    public class GroupSessionConnection<Activity: GroupActivity>:
-        CommandProcessor.Connection {
-
-
+    class GroupSessionConnection<Activity: GroupActivity>:
+        CommandProcessor.Connection
+    {
         private let session: GroupSession<Activity>
         private let messenger: GroupSessionMessenger
 
@@ -21,7 +20,8 @@ extension CommandProcessor {
                     _ session: GroupSession<Activity>,
                     serviceType: String,
                     mode: Mode = Mode.host,
-                    onJoin: @escaping AsyncCallback) {
+                    onJoin: @escaping AsyncCallback)
+        {
             self.session = session
             messenger = GroupSessionMessenger(session: session)
             let logger = Logger(subsystem: "CommandKit", category: "\(commandProcessor.id)/groupactivity")
@@ -31,18 +31,19 @@ extension CommandProcessor {
             outbound = Task {
                 for await message in commandProcessor.subscribe() {
                     // only forward *our* posted commands -- we don't want to re-forward
-                    if message.commandHeader.postedToCommandProcessorID == commandProcessor.id {
-                        do {
-                            try await captureMessenger.send(message)
-                        } catch {
-                            captureLogger.error("Failed to send command \(message.commandTypeName) \(error)")
-                        }
+                    guard message.commandHeader.postedToCommandProcessorID == commandProcessor.id else { continue }
+                    do {
+                        captureLogger.info("➡️ sending \(message.commandTypeName) from \(message.commandHeader.postedToCommandProcessorID)")
+                        try await captureMessenger.send(message)
+                    } catch {
+                        captureLogger.error("Failed to send command \(message.commandTypeName) \(error)")
                     }
                 }
             }
             inbound = Task {
                 for await (message, _) in captureMessenger.messages(of: CommandMessage.self) {
                     do {
+                        logger.info("⬅️ receiving \(message.commandTypeName) from \(message.commandHeader.postedToCommandProcessorID)")
                         try await commandProcessor.forward(command: message.asCommand(commandProcessor.codec), header: message.commandHeader)
                     } catch {
                         captureLogger.error("Failed to decode message \(error)")
@@ -71,6 +72,8 @@ extension CommandProcessor {
                     }
                 }
             }
+            // the all powerful join
+            session.join()
         }
     }
 }

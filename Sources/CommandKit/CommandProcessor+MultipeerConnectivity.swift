@@ -22,6 +22,7 @@ extension CommandProcessor {
         let outbound: MessagePumpTask
         public typealias AsyncCallback = (MultipeerConnectivityConnection) async throws -> Void
         private let onJoin: AsyncCallback
+        private let onLeave: AsyncCallback
 
         /// Connect a command processor to multipeer networking.
         ///
@@ -31,8 +32,11 @@ extension CommandProcessor {
             _ commandProcessor: CommandProcessor,
             serviceType: String,
             mode: Mode = Mode.host,
-            onJoin: @escaping AsyncCallback) {
+            onJoin: @escaping AsyncCallback,
+            onLeave: @escaping AsyncCallback
+        ) {
             self.onJoin = onJoin
+            self.onLeave = onLeave
             let logger = Logger(subsystem: "CommandKit", category: "\(commandProcessor.id)/multipeer")
             peerID = .init(displayName: "\(commandProcessor.id)")
             session = MCSession(peer: peerID, securityIdentity: nil, encryptionPreference: .none)
@@ -133,7 +137,15 @@ extension CommandProcessor {
                 logger.info("disconnected from \(self.peerID) to \(peerID)")
                 if mode == .participant {
                     // look for new peers again
-                    serviceBrowser.stopBrowsingForPeers()
+                    serviceBrowser.startBrowsingForPeers()
+                }
+                // leave callback
+                Task {
+                    do {
+                        try await self.onLeave(self)
+                    } catch {
+                        logger.error("\(error)")
+                    }
                 }
 
             @unknown default:

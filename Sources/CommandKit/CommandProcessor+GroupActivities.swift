@@ -20,7 +20,8 @@ public extension CommandProcessor {
                     _ session: GroupSession<Activity>,
                     serviceType: String,
                     mode: Mode = Mode.host,
-                    onJoin: @escaping AsyncCallback)
+                    onJoin: @escaping AsyncCallback,
+                    onLeave: @escaping AsyncCallback)
         {
             self.session = session
             messenger = GroupSessionMessenger(session: session)
@@ -56,9 +57,14 @@ public extension CommandProcessor {
                 for try await sessionState in session.$state.values {
                     switch sessionState {
                     case let .invalidated(reason):
-                        captureLogger.error("\(reason)")
+                        captureLogger.info("invalidated \(reason)")
+                        do {
+                            try await onLeave(self)
+                        } catch {
+                            captureLogger.error("\(error)")
+                        }
                     case .waiting:
-                        captureLogger.info("waiting for \(session)")
+                        captureLogger.info("waiting \(session)")
                     case .joined:
                         captureLogger.info("joined \(session)")
                         do {

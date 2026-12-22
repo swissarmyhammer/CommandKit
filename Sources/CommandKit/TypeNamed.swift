@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 import Tagged
 
 /// Provides a string name for a type, including specified generics.
@@ -16,20 +17,20 @@ public extension TypeNamed {
     }
 }
 
-/// Keep a map of type name registration
-var visualTags: [TypeNamed.TypeName: String] = [:]
-let visualTagsLock = NSLock()
+/// Each type name gets one emoji for its whole life, so log lines are easy to eyeball.
+private let visualTags = Mutex<[TypeNamed.TypeName: String]>([:])
+
 public extension TypeNamed {
     /// This is a decorative visual tag to allow quick eyeballing of messages and their handling.
     var visualTag: String {
-        visualTagsLock.withLock {
-            if let tag = visualTags[self.typeName] {
-                return tag
-            } else {
-                let tag = String.randomEmoji()
-                visualTags[self.typeName] = tag
+        let name = typeName
+        return visualTags.withLock { tags in
+            if let tag = tags[name] {
                 return tag
             }
+            let tag = String.randomEmoji()
+            tags[name] = tag
+            return tag
         }
     }
 }

@@ -1,4 +1,3 @@
-
 /// Adopt this protocol to provide a command with an undo ability.
 ///
 /// Learn more about <doc:Undo>.
@@ -8,5 +7,5 @@ public protocol UndoableCommand: Command {
     /// This is built from the same stored data as the 'original' command as a property
     /// so that you include all the needed data up front -- that way you don't accidentally
     /// leak in extra runtime state.
-    var undoCommand: Command { get }
+    var undoCommand: any Command { get }
 }

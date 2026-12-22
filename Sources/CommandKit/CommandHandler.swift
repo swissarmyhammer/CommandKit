@@ -1,90 +1,91 @@
-
 import Foundation
 import os
 import Tagged
 
-/// Allows generic dispatching from the CommandProcessor.
-protocol HandlesCommands {
-    func invoke(_ commandProcessor: CommandProcessor,
-                _ header: CommandHeader,
-                _ command: Command) async
+/// Allows generic dispatching from the ``CommandProcessor``.
+@MainActor
+protocol HandlesCommands: AnyObject {
+    func invoke(_ commandProcessor: CommandProcessor, _ header: CommandHeader, _ command: any Command) async
+}
+
+/// A handler installed with ``Command/on(file:line:_:_:)``, of any command type: keep these to turn
+/// a whole object's handlers off together when it goes away.
+@MainActor
+public protocol InstalledCommandHandler: AnyObject {
+    /// Stop handling. Turning a handler off twice does nothing.
+    func off()
 }
 
 /// Provides the actual *doing* for a ``Command``.
 ///
 /// There is no need to create this class directly.
-/// You add and remove handling closures with ``Command.on(file:line:_:_)`` and ``Command.off(_:_)``.
+/// You add handling closures with ``Command/on(file:line:_:_:)``.
 ///
-/// This is a multi-method, meaning for one invocation, many handlng blocks may be executed.
+/// This is a multi-method, meaning for one invocation, many handling closures may be executed.
+@MainActor
 public final class CommandHandler<CommandType: Command>: HandlesCommands {
     /// Encapsulate command handling logic, the actual doing of your command, with this closure.
-    public typealias HandlerClosure = (CommandInProcess<CommandType>) async throws -> Void
+    public typealias HandlerClosure = @MainActor (CommandInProcess<CommandType>) async throws -> Void
 
     /// A single handler installed for a ``Command``.
-    public class SingleHandler {
+    @MainActor
+    public final class SingleHandler: InstalledCommandHandler {
         /// This handler was installed `on` this place in source. Handy for debugging and logging!
         public let handlerSource: SourceLocation
+        /// The multi-method this handler belongs to, so it can remove itself.
+        weak var owner: CommandHandler?
 
-        /// Point up to the parent.
-        private let parent: CommandHandler<CommandType>
-
-        /// Closure provides the actual doing.
         private let handlerClosure: HandlerClosure
+        private let logger: Logger
 
-        init(parent: CommandHandler<CommandType>, handlerSource: SourceLocation, handlerClosure: @escaping HandlerClosure) {
-            self.parent = parent
-            self.handlerSource = handlerSource
-            self.handlerClosure = handlerClosure
-        }
-
-        /// Invoke this one handler
-        func invoke(_ commandProcessor: CommandProcessor,
-                    _ header: CommandHeader,
-                    _ command: Command) async
-        {
-            let logPrefix = "\(command.visualTag) \(command.typeName) at \(handlerSource)"
-            
-           
-            // check those constraints
-            switch invokeMode {
-            case .always:
-                // no op
-                assert(true)
-            case .origin:
-                // posting and installation need to match
-                guard commandProcessor.id == header.postedToCommandProcessorID else {
-                    parent.logger.trace("\(logPrefix) skipping originOnly")
-                    return 
-                }
-            case .remote:
-                // posting and installation need to match
-                guard commandProcessor.id != header.postedToCommandProcessorID else {
-                    parent.logger.trace("\(logPrefix) skipping remoteOnly")
-                    return
-                }
-            }
-            
-            do {
-                // casting here specifies the generic going to the handler closure
-                try await handlerClosure(CommandInProcess(commandProcessor: commandProcessor, header: header, command: command as! CommandType))
-                parent.logger.trace("\(logPrefix) handled")
-            } catch {
-                parent.logger.error("\(logPrefix) \(error)")
-            }
-        }
-        
-        // MARK: invocation constraints
-        // this is a fluent API to allow toggling
-        
+        /// Which command processors should run this handler.
         private enum InvokeMode {
             case always
             case origin
             case remote
         }
-        
+
         private var invokeMode = InvokeMode.always
-       
-        /// Switch to run only on the origin ``CommandProcessor`` where the command pas posted.
+
+        init(handlerSource: SourceLocation, logger: Logger, handlerClosure: @escaping HandlerClosure) {
+            self.handlerSource = handlerSource
+            self.logger = logger
+            self.handlerClosure = handlerClosure
+        }
+
+        /// Invoke this one handler, honoring ``originOnly()`` and ``remoteOnly()``.
+        func invoke(_ commandProcessor: CommandProcessor, _ header: CommandHeader, _ command: CommandType) async {
+            let onOrigin = commandProcessor.id == header.postedToCommandProcessorID
+            let logPrefix = "\(command.visualTag) \(command.typeName) at \(handlerSource)"
+            switch invokeMode {
+            case .always:
+                break
+            case .origin where !onOrigin:
+                logger.trace("\(logPrefix) skipping originOnly")
+                return
+            case .remote where onOrigin:
+                logger.trace("\(logPrefix) skipping remoteOnly")
+                return
+            case .origin, .remote:
+                break
+            }
+            do {
+                try await handlerClosure(CommandInProcess(commandProcessor: commandProcessor, header: header, command: command))
+                if !(command is UnloggedCommand) {
+                    logger.trace("\(logPrefix) handled")
+                }
+            } catch {
+                logger.error("\(logPrefix) \(error)")
+            }
+        }
+
+        public func off() {
+            owner?.off(self)
+        }
+
+        // MARK: invocation constraints, a fluent API
+
+        /// Run only on the origin ``CommandProcessor`` where the command was posted.
         ///
         /// This is useful to constrain a command in a multi device communication scenario.
         @discardableResult
@@ -92,50 +93,48 @@ public final class CommandHandler<CommandType: Command>: HandlesCommands {
             invokeMode = .origin
             return self
         }
-        
-        /// Switch to only run on a ``CommandProcessor`` other than the orinal posting location.
+
+        /// Run only on a ``CommandProcessor`` other than the original posting location.
         @discardableResult
         public func remoteOnly() -> Self {
             invokeMode = .remote
             return self
         }
-        
     }
 
     private var handlers: [SingleHandler] = []
-    private let logger: Logger
-    private let parent: CommandProcessor
+    private let logger = Logger(subsystem: "CommandKit", category: "\(CommandType.typeName)")
 
-    init(_ commandProcessor: CommandProcessor) {
-        parent = commandProcessor
-        logger = Logger(subsystem: "CommandKit", category: "\(CommandType.typeName)")
-    }
+    init() {}
 
     /// Turn on one new handler for a command.
-    func on(
-        handlerSource: SourceLocation,
-        handlerClosure: @escaping HandlerClosure
-    ) -> SingleHandler {
-        let handler = SingleHandler(parent: self, handlerSource: handlerSource, handlerClosure: handlerClosure)
+    func on(handlerSource: SourceLocation, handlerClosure: @escaping HandlerClosure) -> SingleHandler {
+        let handler = SingleHandler(handlerSource: handlerSource, logger: logger, handlerClosure: handlerClosure)
+        handler.owner = self
         handlers.append(handler)
         return handler
     }
 
-    /// Turn off this handler -- all closures removed.
+    /// Turn off one handler.
+    func off(_ handler: SingleHandler) {
+        handlers.removeAll { $0 === handler }
+    }
+
+    /// Turn off every handler.
     func off() {
         handlers.removeAll()
     }
 
-    /// Invoke all handlers.
-    func invoke(_ commandProcessor: CommandProcessor,
-                _ header: CommandHeader,
-                _ command: Command) async
-    {
-        let commandSource = header.postedToCommandProcessorID == commandProcessor.id
-            ? "at \(header.commandSource)"
-            : "remote \(header.postedToCommandProcessorID)"
-        let logPrefix = "\(command.visualTag) \(command.typeName) \(commandSource)"
-        logger.trace("\(logPrefix) invoked")
+    /// Invoke all handlers, in the order they were installed.
+    func invoke(_ commandProcessor: CommandProcessor, _ header: CommandHeader, _ command: any Command) async {
+        guard let command = command as? CommandType else { return }
+        if !(command is UnloggedCommand) {
+            let source = header.postedToCommandProcessorID == commandProcessor.id
+                ? "at \(header.commandSource)"
+                : "remote \(header.postedToCommandProcessorID)"
+            logger.trace("\(command.visualTag) \(command.typeName) \(source) invoked")
+        }
+        // snapshot, a handler may install more handlers while running
         for handler in handlers {
             await handler.invoke(commandProcessor, header, command)
         }

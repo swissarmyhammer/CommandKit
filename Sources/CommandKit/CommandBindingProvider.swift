@@ -1,5 +1,6 @@
 import Observation
 import SwiftUI
+import Tagged
 
 /// Bind to an `Observable` by `KeyPath`. Show it with a `View`. Change it with a `Command`.
 ///
@@ -23,7 +24,7 @@ public struct CommandBindingProvider<Observed, Value, WrappedView>: View
     Value: Equatable,
     WrappedView: View {
     public typealias ChangeTuple = (observed: Observed, oldValue: Value, newValue: Value)
-    public typealias ChangeCommandClosure = (ChangeTuple) -> Command
+    public typealias ChangeCommandClosure = (ChangeTuple) -> any Command
 
     private var commandProcessor: CommandProcessor
     private var wrappedView: (Binding<Value>) -> WrappedView
@@ -36,7 +37,7 @@ public struct CommandBindingProvider<Observed, Value, WrappedView>: View
         bindTo: WritableKeyPath<Observed, Value>,
         @ViewBuilder wrappedView: @escaping (Binding<Value>) -> WrappedView,
         onChangeCommand: ChangeCommandClosure?,
-        _ commandProcessor: CommandProcessor = CommandProcessor.main
+        _ commandProcessor: CommandProcessor = .main
     ) {
         self.commandProcessor = commandProcessor
         self.observable = observable

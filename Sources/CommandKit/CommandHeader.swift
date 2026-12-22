@@ -1,9 +1,10 @@
 import Foundation
+import Tagged
 
 /// The header includes metadata about the command being processed.
 ///
 /// This is useful for debugging as well as multiprocess use cases.
-public struct CommandHeader: Codable {
+public struct CommandHeader: Codable, Sendable {
     /// Original posting time for the command.
     public let postedAt: Date
     /// Source origin.
@@ -13,10 +14,10 @@ public struct CommandHeader: Codable {
     /// Just execute this command without registering undo logic.
     public let disableUndo: Bool
 
-    init(postedTo: CommandProcessor.ID, file: String = #file, line: UInt32 = #line, disableUndo: Bool = false) {
+    public init(postedTo: CommandProcessor.ID, file: String = #fileID, line: UInt32 = #line, disableUndo: Bool = false) {
         postedToCommandProcessorID = postedTo
         postedAt = Date()
-        // conditional debug storage -- this will save transmission size
+        // source locations only travel in debug builds, saving transmission size
         #if DEBUG
             commandSource = .init(file: file, line: line)
         #else

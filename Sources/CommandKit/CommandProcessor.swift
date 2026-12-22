@@ -1,204 +1,174 @@
-import AsyncAlgorithms
 import Foundation
-import Observation
 import os
 import Tagged
 
-/// Implement this delegate to dynamically attach callbacks to a ``CommandProcessor``.
-public protocol CommandProcessorDelegate {
-    /// Called with every command processed encoded to a data buffer.
-    ///
-    /// Use this to forward commands to a network transport system.
-    func commandMessage(_ data: Data) -> Void
-}
-
 /// Coordinates the processing of your ``Command`` types.
 ///
-/// ``Command`` instances are routed to ``CommandHandler`` instance that maintain a list
-/// of closures to invoke on each command.
+/// ``Command`` instances are routed to a ``CommandHandler`` per command type, which runs every
+/// closure installed with ``Command/on(file:line:_:_:)``.
 ///
-/// The ``main`` command processor is likely what you need, it works implicitly with convenient
+/// The ``main`` command processor is likely what you need, it works implicitly with the convenient
 /// ``Command/on(file:line:_:_:)`` and ``Command/post(file:line:disableUndo:)`` methods.
 ///
-/// If you want additional, isolated, parallel processing, you can create a new ``CommandProcessor``
-/// and use that specific instance for ``Command/on(file:line:_:_:)`` and ``Command/postTo(_:file:line:disableUndo:)``.
+/// ## Ordering
 ///
-/// Setting the ``undoManager`` and implementing ``UndoableCommand`` on your ``Command``
-/// types connects SwiftUI undo support and redo support. All you need to do is define a buddy command
-/// for your original command that reverses the action, and then handle it.
-public class CommandProcessor {
+/// Everything runs on the main actor, which is where SwiftUI and RealityKit live.
+/// - ``Command/post(file:line:disableUndo:)`` returns immediately and enqueues the command.
+///   Posted commands are processed one at a time, strictly in the order they were posted.
+/// - ``Command/invoke(file:line:disableUndo:)`` processes right now and returns when every handler is done.
+///   It is safe to `invoke` from inside a handler.
+///
+/// ## Undo
+///
+/// Set ``undoManager`` and adopt ``UndoableCommand``: you define a buddy command that reverses
+/// the original, handle it, and undo and redo simply work.
+@MainActor
+public final class CommandProcessor {
     /// The main command processor, a singleton for convenient use in SwiftUI and RealityKit.
     public static let main = CommandProcessor()
 
     public typealias ID = Tagged<CommandProcessor, UUID>
     /// Each CommandProcessor has a unique identifier to allow identification in multiprocess use cases.
-    public let id: ID
+    public nonisolated let id: ID
+
+    /// Codecs for sending commands over networks.
+    public nonisolated let codec = TypeNamedCodec()
+
+    /// Connect to a Foundation `UndoManager` to enable undo support.
+    ///
+    /// When `nil`, undo is disabled. You can use this to temporarily switch off undo support for
+    /// batch processing.
+    public var undoManager: UndoManager?
 
     /// Command processor is a really great place to hang a LOT of logging, so it has its own named logger.
     private let logger: Logger
 
-    init(id: ID = .init()) {
-        logger = Logger(subsystem: "CommandKit", category: "\(id)")
-        self.id = id
-        invoker = .init()
+    /// Keep track of all handler channels, by command type name.
+    private var handlers: [TypeNamed.TypeName: any HandlesCommands] = [:]
+
+    /// Every live ``subscribe()`` stream.
+    private var subscribers: [UUID: CommandMessageChannel.Continuation] = [:]
+
+    /// One unit of posted work, waiting its turn.
+    private struct Pending {
+        let header: CommandHeader
+        let command: any Command
     }
 
-    // MARK: command invocation
+    /// Posted commands queue up here and are drained in order by ``pump``.
+    private let queue: AsyncStream<Pending>.Continuation
+    private var pump: Task<Void, Never>?
 
-    private actor Invoker {
-        /// Perform all action in this isolated actor as a virtual 'queue'.
-        func invoke(commandProcessor: CommandProcessor, header: CommandHeader, command: Command) async {
-            // forward to handler multimethods
-            if let handler = commandProcessor.handlers[command.typeName] {
-                await handler.invoke(commandProcessor, header, command)
-            }
-            // forwarding to stream style subscriptions
-            for subscription in commandProcessor.messageSubscriptions {
-                do {
-                    try await subscription.enqueue(.init(commandTypeName: command.typeName, commandData: commandProcessor.codec.encode(command), commandHeader: header))
-                } catch {
-                    commandProcessor.logger.error("\(command.visualTag) failed to encode \(command.typeName) from \(header.commandSource)")
-                }
+    public init(id: ID = .init()) {
+        self.id = id
+        logger = Logger(subsystem: "CommandKit", category: "\(id)")
+        let (stream, continuation) = AsyncStream<Pending>.makeStream()
+        queue = continuation
+        pump = Task { [weak self] in
+            for await pending in stream {
+                await self?.process(pending.header, pending.command)
             }
         }
-    }
-
-    private let invoker: Invoker
-
-    // MARK: commands as messages
-
-    /// Codecs for sending commands over networks.
-    let codec = TypeNamedCodec()
-
-    private var messageSubscriptions: [CommandMessageChannel] = []
-
-    /// Subscribe to a sequence of messages, one for each ``Command`` going this this ``CommandProcessor``.
-    public func subscribe() -> CommandMessageChannel {
-        let subscription = CommandMessageChannel(codec)
-        messageSubscriptions.append(subscription)
-        return subscription
     }
 
     // MARK: command handlers
 
-    /// Keep track of all handler channels.
-    private var handlers: [TypeNamed.TypeName: HandlesCommands] = [:]
-
     /// Access the ``CommandHandler`` for a given ``Command`` and use it to attach handling closures.
-    ///
-    /// This returns immediately. Hang on to the return value if you with to cancel this command in the future.
-    ///
-    /// - Parameters:
-    ///     - forType: the `.Self` for a given command that will be in this channel
-    ///
-    /// - Returns: a ``CommandHandler`` specified to the given type
-    subscript<CommandType: Command>(
-        _ forType: CommandType.Type
-    ) -> CommandHandler<CommandType> {
-        // register with the codec now that we know a type
+    subscript<CommandType: Command>(_ forType: CommandType.Type) -> CommandHandler<CommandType> {
+        // register with the codec now that we know a type, so it can arrive over the network
         codec.register(forType)
-        if let handler = handlers[forType.typeName] {
-            return handler as! CommandHandler<CommandType>
-        } else {
-            let handler = CommandHandler<CommandType>(self)
-            handlers[forType.typeName] = handler
+        if let handler = handlers[forType.typeName] as? CommandHandler<CommandType> {
             return handler
         }
+        let handler = CommandHandler<CommandType>()
+        handlers[forType.typeName] = handler
+        return handler
     }
 
-    /// Post a new command to process, allowing all handlers a chance to act.
+    // MARK: posting
+
+    /// Post a new command to process. Returns immediately; the command waits its turn in the queue.
+    func post(_ command: some Command, disableUndo: Bool = false, file: String = #fileID, line: UInt32 = #line) {
+        queue.yield(Pending(header: .init(postedTo: id, file: file, line: line, disableUndo: disableUndo), command: command))
+    }
+
+    /// Process a command right now, returning when every handler has run.
+    func invoke(_ command: some Command, disableUndo: Bool = false, file: String = #fileID, line: UInt32 = #line) async {
+        await process(.init(postedTo: id, file: file, line: line, disableUndo: disableUndo), command)
+    }
+
+    /// A command coming in over the network. Custom transports call this with what they receive.
     ///
-    /// Posting a command is one way from the caller and returns immediately. The actual command
-    /// handling execution is asynchonously handled by each ``CommandHandler`` that has been installled
-    /// via ``handle(_:)``.
+    /// Remote commands never register undo here; you undo your own actions, not your friends'.
+    public func forward(command: any Command, header: CommandHeader) {
+        queue.yield(Pending(header: header, command: command))
+    }
+
+    // MARK: commands as messages
+
+    /// Subscribe to a sequence of messages, one for each ``Command`` processed here, local or remote.
     ///
-    /// Undo support works via a `command` and a paired reversing `undoCommand`.  This integrates with the
-    /// Foundation supplied `UndoManager` via the ``undoManager`` property -- which you need to set
-    /// in order for undo support to work.
-    ///
-    /// - Parameters:
-    ///     - command: the data to drive a single unit of work
-    ///     - undoCommand: the data to reverse the work done by `command`
-    func post<CommandType: Command>(_ command: CommandType,
-                                    disableUndo: Bool = false,
-                                    file: String = #file,
-                                    line: UInt32 = #line)
-    {
-        // hand off to the asynch version
-        Task {
-            await post(command, disableUndo: disableUndo, file: file, line: line)
+    /// The stream is buffered and never blocks command processing.
+    public func subscribe() -> CommandMessageChannel {
+        let key = UUID()
+        let (stream, continuation) = CommandMessageChannel.makeStream()
+        continuation.onTermination = { [weak self] _ in
+            Task { @MainActor in self?.subscribers[key] = nil }
+        }
+        subscribers[key] = continuation
+        return stream
+    }
+
+    // MARK: processing
+
+    private func process(_ header: CommandHeader, _ command: any Command) async {
+        let isLocal = header.postedToCommandProcessorID == id
+        if isLocal && !header.disableUndo {
+            registerUndo(for: command, header: header)
+        }
+        // forward to handler multimethods
+        if let handler = handlers[command.typeName] {
+            await handler.invoke(self, header, command)
+        }
+        // forward to stream style subscriptions
+        guard !subscribers.isEmpty else { return }
+        do {
+            let message = try CommandMessage(commandTypeName: command.typeName, commandData: codec.encode(command), commandHeader: header)
+            for subscriber in subscribers.values {
+                subscriber.yield(message)
+            }
+        } catch {
+            logger.error("\(command.visualTag) failed to encode \(command.typeName)")
         }
     }
 
-    /// Async version of ``post(_:undoCommand:)-9sq0n``.
+    // MARK: undo
+
+    /// Register undo for an ``UndoableCommand`` with the ``undoManager``.
     ///
-    /// This will return after the `command` is actually invoked.
-    func post<CommandType: Command>(_ command: CommandType,
-                                    disableUndo: Bool = false,
-                                    file: String = #file,
-                                    line: UInt32 = #line) async
-    {
-        if disableUndo {
-            await invoker.invoke(commandProcessor: self, header: .init(postedTo: id, file: file, line: line, disableUndo: disableUndo), command: command)
-        } else {
-            await wrapUndo(header: .init(postedTo: id, file: file, line: line, disableUndo: disableUndo), command: command)
-        }
-    }
-
-    /// A command coming in over the network.
-    func forward<CommandType: Command>(command: CommandType, header: CommandHeader) async {
-        if header.disableUndo {
-            await invoker.invoke(commandProcessor: self, header: header, command: command)
-        } else {
-            await wrapUndo(header: header, command: command)
-        }
-    }
-
-    // MARK: undo logic
-
-    /// Connect to a Foundation UndoManager to enable undo support.
-    ///
-    /// When `nil`, undo is disabled. You can use this to temporatily switch off undo support for
-    /// batch processing.
-    public var undoManager: UndoManager?
-
-    /// Enqueue a single command, handing it off to each installed handler queue.
-    ///
-    /// This does not return until the ``Command`` is submitted to each potential ``CommandHandler``.
-    private func wrapUndo<CommandType: Command>(header: CommandHeader, command: CommandType) async {
-        // here is actual undo
-        if let undoable = (command as? any UndoableCommand) {
-            DispatchQueue.main.sync {
-                // undo in a group so we get a nice atomic undo
-                undoManager?.beginUndoGrouping()
-                undoManager?.registerUndo(withTarget: self) { commandProcessor in
-                    // this is the 'redo' which re-runs the original command
-                    if let redoable = undoable.undoCommand as? any UndoableCommand {
-                        commandProcessor.undoManager?.registerUndo(withTarget: commandProcessor) { commandProcessor in
-                            Task {
-                                // carry along the same debugging information
-                                await commandProcessor.invoker.invoke(
-                                    commandProcessor: commandProcessor,
-                                    header: header,
-                                    command: redoable.undoCommand
-                                )
-                            }
-                        }
-                    }
-                    // queue up undo processing
-                    Task {
-                        // carry along the same debugging information
-                        await commandProcessor.invoker.invoke(
-                            commandProcessor: commandProcessor,
-                            header: header,
-                            command: undoable.undoCommand
-                        )
-                    }
-                }
-                undoManager?.endUndoGrouping()
+    /// Undo must register its redo *synchronously* inside the undo closure, or the `UndoManager`
+    /// would see a brand new action and wipe the redo stack. So the redo is registered right there,
+    /// and the reversing command is then posted with undo disabled.
+    private func registerUndo(for command: any Command, header: CommandHeader) {
+        guard let undoable = command as? any UndoableCommand, let undoManager else { return }
+        undoManager.beginUndoGrouping()
+        undoManager.registerUndo(withTarget: self) { processor in
+            MainActor.assumeIsolated {
+                processor.undo(undoable, header: header)
             }
         }
-        // queue up the initial 'do'
-        await invoker.invoke(commandProcessor: self, header: header, command: command)
+        undoManager.endUndoGrouping()
+    }
+
+    private func undo(_ undoable: any UndoableCommand, header: CommandHeader) {
+        let reversal = undoable.undoCommand
+        if let redoable = reversal as? any UndoableCommand {
+            undoManager?.registerUndo(withTarget: self) { processor in
+                MainActor.assumeIsolated {
+                    processor.undo(redoable, header: header)
+                }
+            }
+        }
+        queue.yield(Pending(header: .init(postedTo: id, file: header.commandSource.file, line: header.commandSource.line, disableUndo: true), command: reversal))
     }
 }

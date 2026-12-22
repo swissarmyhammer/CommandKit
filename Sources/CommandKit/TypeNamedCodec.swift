@@ -1,12 +1,14 @@
-
 import Foundation
+import Synchronization
 import Tagged
 
 /// Generically encode and decode ``TypeNamed`` types.
 ///
 /// This keeps track of specified generic encoder/decoder pairs, keyed by the `typeName`
 /// in order to provide encoding and decoding a family of generic types.
-public class TypeNamedCodec {
+///
+/// Registration is thread safe: network transports decode off the main actor.
+public final class TypeNamedCodec: Sendable {
     /// Errors we might encounter.
     public enum Errors: Error {
         case NoCodecRegistered(typeName: TypeNamed.TypeName)
@@ -15,82 +17,66 @@ public class TypeNamedCodec {
     }
 
     /// ``TypeNamedCodec`` supports types with these protocols.
-    ///
-    /// Internally, the ``TypeNamedCodec`` is rather loosely typed by the supported protocols
-    /// so we can handle any generic specification as long as the generic type is supported.
-    public typealias Supported = Codable & TypeNamed
+    public typealias Supported = Codable & Sendable & TypeNamed
 
-    typealias Encoder = (Supported) throws -> Data
-
-    typealias Decoder = (Data) throws -> Supported
-
-    struct Codec {
-        let encoder: Encoder
-        let decoder: Decoder
+    private struct Codec: Sendable {
+        let encode: @Sendable (any Supported) throws -> Data
+        let decode: @Sendable (Data) throws -> any Supported
     }
 
-    private var codecs: [TypeNamed.TypeName: Codec] = [:]
+    private let codecs = Mutex<[TypeNamed.TypeName: Codec]>([:])
+
+    public init() {}
 
     /// Register a type for later encoding and decoding.
     public func register<T: Supported>(_ forType: T.Type) {
-        if codecs[forType.typeName] != nil {
-            // already registered, no op
-        } else {
-            codecs[forType.typeName] = .init(
-                encoder: { instance in
-                    // here is 'the magic' -- we know the specified generic
-                    // so we can use Codable by forcing the cast to what we 'know'
-                    // via registration
-                    try JSONEncoder().encode(instance as! T)
-                },
-                decoder: { data in
-                    // and the inverse of the magic, having captured the specified generic
-                    // we can restore the type
-                    try JSONDecoder().decode(T.self, from: data) as Supported
-                }
+        codecs.withLock { codecs in
+            guard codecs[forType.typeName] == nil else { return }
+            codecs[forType.typeName] = Codec(
+                // here is 'the magic' -- we know the specified generic
+                // so we can use Codable by forcing the cast to what we 'know' via registration
+                encode: { instance in try JSONEncoder().encode(instance as! T) },
+                // and the inverse of the magic, having captured the specified generic we can restore the type
+                decode: { data in try JSONDecoder().decode(T.self, from: data) }
             )
         }
     }
 
-    /// Encode a supported type as data for transmission.
-    public func encode<T: Supported>(_ instance: T) throws -> Data {
-        register(type(of: instance))
-        if let data = try? codecs[instance.typeName]?.encoder(instance) {
-            return data
-        } else {
-            throw Errors.CouldNotEncode(typeName: instance.typeName)
-        }
+    private func codec(named typeName: TypeNamed.TypeName) -> Codec? {
+        codecs.withLock { $0[typeName] }
     }
 
-    /// Decode a supported type from transmitted data.
+    /// Encode a supported type as data for transmission.
+    public func encode<T: Supported>(_ instance: T) throws -> Data {
+        register(T.self)
+        guard let data = try? codec(named: instance.typeName)?.encode(instance) else {
+            throw Errors.CouldNotEncode(typeName: instance.typeName)
+        }
+        return data
+    }
+
+    /// Decode a supported type from transmitted data, trying every registered type.
     ///
-    /// This requires the type that might be in the data to have previously been seen by ``register``or ``encode``.
-    public func decode(_ data: Data) throws -> Supported {
-        // this is not the worlds fastest algorithm
-        // but it is very generic
-        for codec in codecs.values {
-            if let supported = try? codec.decoder(data) {
+    /// This requires the type that might be in the data to have previously been seen by ``register(_:)`` or ``encode(_:)``.
+    public func decode(_ data: Data) throws -> any Supported {
+        let all = codecs.withLock { Array($0.values) }
+        for codec in all {
+            if let supported = try? codec.decode(data) {
                 return supported
             }
         }
-        // oh no! -- never found a decoder
         throw Errors.CouldNotDecode
     }
-    
-    /// Decode a supported type from transmitted data.
-    ///
-    /// This requires you know the ``TypeNamed.TypeName`` ahead of time, likely from a containing message.
-    ///
-    /// This requires the type that might be in the data to have previously been seen by ``register``or ``encode``.
-    public func decode(typeName: TypeNamed.TypeName, data: Data) throws -> Supported {
-        if let codec = codecs[typeName] {
-            if let supported = try? codec.decoder(data) {
-                return supported
-            } else {
-                throw Errors.CouldNotDecode
-            }
-        } else {
+
+    /// Decode a supported type from transmitted data when you know the ``TypeNamed/TypeName``,
+    /// likely from a containing message.
+    public func decode(typeName: TypeNamed.TypeName, data: Data) throws -> any Supported {
+        guard let codec = codec(named: typeName) else {
             throw Errors.NoCodecRegistered(typeName: typeName)
         }
+        guard let supported = try? codec.decode(data) else {
+            throw Errors.CouldNotDecode
+        }
+        return supported
     }
 }

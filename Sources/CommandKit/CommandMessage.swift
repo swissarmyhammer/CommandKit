@@ -1,13 +1,22 @@
 import Foundation
+import Tagged
 
 /// Transports a ``Command`` over networks.
-public struct CommandMessage: Codable {
-    let commandTypeName: TypeNamed.TypeName
-    let commandData: Data
-    let commandHeader: CommandHeader
+public struct CommandMessage: Codable, Sendable {
+    public let commandTypeName: TypeNamed.TypeName
+    public let commandData: Data
+    public let commandHeader: CommandHeader
 
-    /// Decode the contained command:
+    /// Decode the contained command.
     public func asCommand(_ codec: TypeNamedCodec) throws -> any Command {
-        return try codec.decode(typeName: commandTypeName, data: commandData) as! any Command
+        guard let command = try codec.decode(typeName: commandTypeName, data: commandData) as? any Command else {
+            throw TypeNamedCodec.Errors.CouldNotDecode
+        }
+        return command
     }
 }
+
+/// An endless sequence of every ``CommandMessage`` that passes through a ``CommandProcessor``.
+///
+/// Get one with ``CommandProcessor/subscribe()``; it is how transports hear what to send.
+public typealias CommandMessageChannel = AsyncStream<CommandMessage>

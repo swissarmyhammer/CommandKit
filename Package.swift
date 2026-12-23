@@ -4,7 +4,7 @@ import PackageDescription
 
 let package = Package(
     name: "CommandKit",
-    platforms: [.macOS(.v26), .iOS(.v26), .tvOS(.v26), .watchOS(.v26)],
+    platforms: [.macOS("27.3"), .iOS("27.3"), .tvOS("27.3"), .watchOS("27.3")],
     products: [
         .library(name: "CommandKit", targets: ["CommandKit"]),
     ],

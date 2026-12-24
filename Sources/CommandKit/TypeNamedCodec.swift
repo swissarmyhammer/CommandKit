@@ -14,6 +14,8 @@ public final class TypeNamedCodec: Sendable {
         case NoCodecRegistered(typeName: TypeNamed.TypeName)
         case CouldNotEncode(typeName: TypeNamed.TypeName)
         case CouldNotDecode
+        /// More than one registered type can read the data, so there is no telling which it is.
+        case Ambiguous(typeNames: [TypeNamed.TypeName])
     }
 
     /// ``TypeNamedCodec`` supports types with these protocols.
@@ -72,14 +74,13 @@ public final class TypeNamedCodec: Sendable {
     /// Decode a supported type from transmitted data, trying every registered type.
     ///
     /// This requires the type that might be in the data to have previously been seen by ``register(_:)`` or ``encode(_:)``.
+    /// Data that more than one registered type can read throws ``Errors/Ambiguous(typeNames:)``: prefer
+    /// ``decode(typeName:data:)`` whenever the name is at hand.
     public func decode(_ data: Data) throws -> any Supported {
-        let all = codecs.withLock { Array($0.values) }
-        for codec in all {
-            if let supported = try? codec.decode(data) {
-                return supported
-            }
-        }
-        throw Errors.CouldNotDecode
+        let readings = codecs.withLock { Array($0.values) }.compactMap { try? $0.decode(data) }
+        guard readings.count < 2 else { throw Errors.Ambiguous(typeNames: readings.map(\.typeName)) }
+        guard let supported = readings.first else { throw Errors.CouldNotDecode }
+        return supported
     }
 
     /// Decode a supported type from transmitted data when you know the ``TypeNamed/TypeName``,

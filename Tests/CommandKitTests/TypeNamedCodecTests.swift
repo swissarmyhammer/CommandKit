@@ -55,6 +55,18 @@ struct TypeNamedCodecTests {
         }
     }
 
+    @Test("data more than one registered type can read is reported, not guessed")
+    func scanIsAmbiguous() {
+        codec.register(TestCommand.self)
+        codec.register(FunCommand.self)
+        let error = #expect(throws: TypeNamedCodec.Errors.self) { try codec.decode(Data(#"{"message": "which?"}"#.utf8)) }
+        guard case let .Ambiguous(typeNames) = error else {
+            Issue.record("expected Ambiguous, got \(String(describing: error))")
+            return
+        }
+        #expect(Set(typeNames) == [TestCommand.typeName, FunCommand.typeName])
+    }
+
     #if os(macOS)
         @Test("two types with one name stop the app when the second registers")
         func sameName() async {

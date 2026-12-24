@@ -5,7 +5,8 @@ import Tagged
 /// Allows generic dispatching from the ``CommandProcessor``.
 @MainActor
 protocol HandlesCommands: AnyObject {
-    func invoke(_ commandProcessor: CommandProcessor, _ header: CommandHeader, _ command: any Command) async
+    /// Runs every handler, and returns what went wrong in the ones that failed.
+    func invoke(_ commandProcessor: CommandProcessor, _ header: CommandHeader, _ command: any Command) async -> [any Error]
 }
 
 /// A handler installed with ``Command/on(file:line:_:_:)``, of any command type: keep these to turn
@@ -53,8 +54,8 @@ public final class CommandHandler<CommandType: Command>: HandlesCommands {
             self.handlerClosure = handlerClosure
         }
 
-        /// Invoke this one handler, honoring ``originOnly()`` and ``remoteOnly()``.
-        func invoke(_ commandProcessor: CommandProcessor, _ header: CommandHeader, _ command: CommandType) async {
+        /// Invoke this one handler, honoring ``originOnly()`` and ``remoteOnly()``. Returns its error if it fails.
+        func invoke(_ commandProcessor: CommandProcessor, _ header: CommandHeader, _ command: CommandType) async -> (any Error)? {
             let onOrigin = commandProcessor.id == header.postedToCommandProcessorID
             let logPrefix = "\(command.visualTag) \(command.typeName) at \(handlerSource)"
             switch invokeMode {
@@ -62,10 +63,10 @@ public final class CommandHandler<CommandType: Command>: HandlesCommands {
                 break
             case .origin where !onOrigin:
                 logger.trace("\(logPrefix) skipping originOnly")
-                return
+                return nil
             case .remote where onOrigin:
                 logger.trace("\(logPrefix) skipping remoteOnly")
-                return
+                return nil
             case .origin, .remote:
                 break
             }
@@ -74,8 +75,10 @@ public final class CommandHandler<CommandType: Command>: HandlesCommands {
                 if !(command is UnloggedCommand) {
                     logger.trace("\(logPrefix) handled")
                 }
+                return nil
             } catch {
                 logger.error("\(logPrefix) \(error)")
+                return error
             }
         }
 
@@ -125,9 +128,9 @@ public final class CommandHandler<CommandType: Command>: HandlesCommands {
         handlers.removeAll()
     }
 
-    /// Invoke all handlers, in the order they were installed.
-    func invoke(_ commandProcessor: CommandProcessor, _ header: CommandHeader, _ command: any Command) async {
-        guard let command = command as? CommandType else { return }
+    /// Invoke all handlers, in the order they were installed. One failing does not stop the rest.
+    func invoke(_ commandProcessor: CommandProcessor, _ header: CommandHeader, _ command: any Command) async -> [any Error] {
+        guard let command = command as? CommandType else { return [] }
         if !(command is UnloggedCommand) {
             let source = header.postedToCommandProcessorID == commandProcessor.id
                 ? "at \(header.commandSource)"
@@ -135,8 +138,12 @@ public final class CommandHandler<CommandType: Command>: HandlesCommands {
             logger.trace("\(command.visualTag) \(command.typeName) \(source) invoked")
         }
         // snapshot, a handler may install more handlers while running
+        var errors: [any Error] = []
         for handler in handlers {
-            await handler.invoke(commandProcessor, header, command)
+            if let error = await handler.invoke(commandProcessor, header, command) {
+                errors.append(error)
+            }
         }
+        return errors
     }
 }

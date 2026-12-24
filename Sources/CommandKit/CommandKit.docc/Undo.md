@@ -19,7 +19,20 @@ If your ``UndoableCommand`` is ``UndoableCommand``, you can redo.
 Undo support requires you supply an `UndoManager` to your command processor. This is the same `UndoManager`
 from `Foundation` that you would connect to menus, buttons, and the user interface.
 
+Undo is registered after every handler has succeeded. If any handler throws, there is no undo step, so check that a
+command can be done before changing any state. Failures are reported by ``CommandProcessor/failures()``.
+
 If you forget an `UndoManager` - undo will silently fail.
+
+### Saving History
+
+Commands are `Codable`, so undo can outlive the app. Save ``CommandProcessor/history()`` with your document, and pass it
+to ``CommandProcessor/restore(_:)`` when the document opens again.
+
+### Sliders
+
+A drag should be one undo step. Show the changing value as a preview while the finger is down, then post a single
+command holding the first and last values when it lifts.
 
 ### Undoable Commands
 

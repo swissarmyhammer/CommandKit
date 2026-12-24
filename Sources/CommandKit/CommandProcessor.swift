@@ -21,7 +21,12 @@ import Tagged
 /// ## Undo
 ///
 /// Set ``undoManager`` and adopt ``UndoableCommand``: you define a buddy command that reverses
-/// the original, handle it, and undo and redo simply work.
+/// the original, handle it, and undo and redo simply work. A command that fails leaves no undo step.
+///
+/// ## Failure
+///
+/// Handlers may throw. ``Command/perform(on:file:line:)`` throws the error to its caller, and
+/// ``failures()`` reports every failure, including those of posted commands and of undo itself.
 @MainActor
 public final class CommandProcessor {
     /// The main command processor, a singleton for convenient use in SwiftUI and RealityKit.
@@ -40,6 +45,9 @@ public final class CommandProcessor {
     /// batch processing.
     public var undoManager: UndoManager?
 
+    /// What can be undone and redone, kept in step with ``undoManager`` so it can be saved.
+    private var steps = UndoSteps()
+
     /// Command processor is a really great place to hang a LOT of logging, so it has its own named logger.
     private let logger: Logger
 
@@ -48,6 +56,9 @@ public final class CommandProcessor {
 
     /// Every live ``subscribe()`` stream.
     private var subscribers: [UUID: CommandMessageChannel.Continuation] = [:]
+
+    /// Every live ``failures()`` stream.
+    private var failureSubscribers: [UUID: AsyncStream<CommandFailure>.Continuation] = [:]
 
     /// One unit of posted work, waiting its turn.
     private struct Pending {
@@ -97,6 +108,13 @@ public final class CommandProcessor {
         await process(.init(postedTo: id, file: file, line: line, disableUndo: disableUndo), command)
     }
 
+    /// Process a command right now, throwing the first error any handler throws.
+    func perform(_ command: some Command, file: String = #fileID, line: UInt32 = #line) async throws {
+        if let error = await process(.init(postedTo: id, file: file, line: line), command).first {
+            throw error
+        }
+    }
+
     /// A command coming in over the network. Custom transports call this with what they receive.
     ///
     /// Remote commands never register undo here; you undo your own actions, not your friends'.
@@ -119,18 +137,41 @@ public final class CommandProcessor {
         return stream
     }
 
+    // MARK: failure
+
+    /// Subscribe to every command that fails here, so you can tell the person what went wrong.
+    public func failures() -> AsyncStream<CommandFailure> {
+        let key = UUID()
+        let (stream, continuation) = AsyncStream<CommandFailure>.makeStream()
+        continuation.onTermination = { [weak self] _ in
+            Task { @MainActor in self?.failureSubscribers[key] = nil }
+        }
+        failureSubscribers[key] = continuation
+        return stream
+    }
+
     // MARK: processing
 
-    private func process(_ header: CommandHeader, _ command: any Command) async {
+    @discardableResult
+    private func process(_ header: CommandHeader, _ command: any Command) async -> [any Error] {
+        // forward to handler multimethods
+        let errors = await handlers[command.typeName]?.invoke(self, header, command) ?? []
+        for error in errors {
+            for subscriber in failureSubscribers.values {
+                subscriber.yield(CommandFailure(command: command, header: header, error: error))
+            }
+        }
+        // only what succeeded can be undone
         let isLocal = header.postedToCommandProcessorID == id
-        if isLocal && !header.disableUndo {
+        if errors.isEmpty, isLocal, !header.disableUndo {
             registerUndo(for: command, header: header)
         }
-        // forward to handler multimethods
-        if let handler = handlers[command.typeName] {
-            await handler.invoke(self, header, command)
-        }
-        // forward to stream style subscriptions
+        publish(command, header: header)
+        return errors
+    }
+
+    /// Forward to stream style subscriptions.
+    private func publish(_ command: any Command, header: CommandHeader) {
         guard !subscribers.isEmpty else { return }
         do {
             let message = try CommandMessage(commandTypeName: command.typeName, commandData: codec.encode(command), commandHeader: header)
@@ -151,6 +192,9 @@ public final class CommandProcessor {
     /// and the reversing command is then posted with undo disabled.
     private func registerUndo(for command: any Command, header: CommandHeader) {
         guard let undoable = command as? any UndoableCommand, let undoManager else { return }
+        // someone may have emptied the undo manager since the last command
+        if !undoManager.canUndo { steps.done.removeAll() }
+        steps.did(undoable, limit: undoManager.levelsOfUndo)
         undoManager.beginUndoGrouping()
         undoManager.registerUndo(withTarget: self) { processor in
             MainActor.assumeIsolated {
@@ -162,13 +206,60 @@ public final class CommandProcessor {
 
     private func undo(_ undoable: any UndoableCommand, header: CommandHeader) {
         let reversal = undoable.undoCommand
-        if let redoable = reversal as? any UndoableCommand {
+        let redoable = reversal as? any UndoableCommand
+        steps.reversed(isUndo: undoManager?.isUndoing ?? true, canReturn: redoable != nil)
+        if let redoable {
             undoManager?.registerUndo(withTarget: self) { processor in
                 MainActor.assumeIsolated {
                     processor.undo(redoable, header: header)
                 }
             }
         }
+        // while restoring, the state already reflects this step
+        guard !isRestoring else { return }
         queue.yield(Pending(header: .init(postedTo: id, file: header.commandSource.file, line: header.commandSource.line, disableUndo: true), command: reversal))
+    }
+
+    // MARK: saved history
+
+    /// True while ``restore(_:)`` is winding the undo manager to where it was.
+    private var isRestoring = false
+
+    /// Everything that can be undone and redone right now, ready to save.
+    ///
+    /// ``subscribe()`` yields after a command's undo step exists, which makes it the moment to save.
+    public func history() throws -> CommandHistory {
+        try CommandHistory(
+            done: steps.done.map { try CommandHistory.Step($0, codec: codec) },
+            undone: steps.undone.map { try CommandHistory.Step($0, codec: codec) }
+        )
+    }
+
+    /// Fill an empty ``undoManager`` with saved history, without running any commands.
+    ///
+    /// Install handlers for every command type first, or decoding fails. Nothing changes if it throws.
+    public func restore(_ history: CommandHistory) throws {
+        guard let undoManager else { throw CommandHistory.Errors.noUndoManager }
+        let done = try history.done.map { try $0.command(codec) }
+        let undone = try history.undone.map { try $0.command(codec) }
+
+        // one undo step per command, even though they all register at once
+        let groupsByEvent = undoManager.groupsByEvent
+        undoManager.groupsByEvent = false
+        isRestoring = true
+        defer {
+            undoManager.groupsByEvent = groupsByEvent
+            isRestoring = false
+        }
+        undoManager.removeAllActions()
+        steps = UndoSteps()
+        let header = CommandHeader(postedTo: id)
+        // the next redo is last, so the oldest undone command is last too
+        for command in done + undone.reversed() {
+            registerUndo(for: command, header: header)
+        }
+        for _ in undone {
+            undoManager.undo()
+        }
     }
 }

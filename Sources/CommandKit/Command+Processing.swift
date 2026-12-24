@@ -14,6 +14,13 @@ public extension Command {
         await CommandProcessor.main.invoke(self, disableUndo: disableUndo, file: file, line: line)
     }
 
+    /// Process right now, throwing the first error any handler throws.
+    ///
+    /// Use this when the caller can act on a failure, such as an App Intent answering a person.
+    func perform(on commandProcessor: CommandProcessor = .main, file: String = #fileID, line: UInt32 = #line) async throws {
+        try await commandProcessor.perform(self, file: file, line: line)
+    }
+
     /// Post a command directly to a ``CommandProcessor``.
     func postTo(_ commandProcessor: CommandProcessor, file: String = #fileID, line: UInt32 = #line, disableUndo: Bool = false) {
         commandProcessor.post(self, disableUndo: disableUndo, file: file, line: line)

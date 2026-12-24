@@ -61,10 +61,10 @@ public final class CommandProcessor {
     private var handlers: [TypeNamed.TypeName: any HandlesCommands] = [:]
 
     /// Every live ``subscribe()`` stream.
-    private var subscribers: [UUID: CommandMessageChannel.Continuation] = [:]
+    private let processed = Broadcast<CommandMessage>()
 
     /// Every live ``failures()`` stream.
-    private var failureSubscribers: [UUID: AsyncStream<CommandFailure>.Continuation] = [:]
+    private let failed = Broadcast<CommandFailure>()
 
     /// One unit of posted work, waiting its turn.
     private struct Pending {
@@ -88,11 +88,9 @@ public final class CommandProcessor {
         }
     }
 
-    /// A processor that goes away ends its queue, so the pump finishes, and ends every stream it handed out.
+    /// A processor that goes away ends its queue, so the pump finishes. Its streams end with their broadcasts.
     isolated deinit {
         queue.finish()
-        subscribers.values.forEach { $0.finish() }
-        failureSubscribers.values.forEach { $0.finish() }
     }
 
     // MARK: command handlers
@@ -141,26 +139,14 @@ public final class CommandProcessor {
     ///
     /// The stream is buffered and never blocks command processing.
     public func subscribe() -> CommandMessageChannel {
-        let key = UUID()
-        let (stream, continuation) = CommandMessageChannel.makeStream()
-        continuation.onTermination = { [weak self] _ in
-            Task { @MainActor in self?.subscribers[key] = nil }
-        }
-        subscribers[key] = continuation
-        return stream
+        processed.stream()
     }
 
     // MARK: failure
 
     /// Subscribe to every command that fails here, so you can tell the person what went wrong.
     public func failures() -> AsyncStream<CommandFailure> {
-        let key = UUID()
-        let (stream, continuation) = AsyncStream<CommandFailure>.makeStream()
-        continuation.onTermination = { [weak self] _ in
-            Task { @MainActor in self?.failureSubscribers[key] = nil }
-        }
-        failureSubscribers[key] = continuation
-        return stream
+        failed.stream()
     }
 
     // MARK: processing
@@ -170,9 +156,7 @@ public final class CommandProcessor {
         // forward to handler multimethods
         let errors = await handlers[command.typeName]?.invoke(self, header, command) ?? []
         for error in errors {
-            for subscriber in failureSubscribers.values {
-                subscriber.yield(CommandFailure(command: command, header: header, error: error))
-            }
+            failed.yield(CommandFailure(command: command, header: header, error: error))
         }
         // only what succeeded can be undone
         let isLocal = header.postedToCommandProcessorID == id
@@ -185,12 +169,9 @@ public final class CommandProcessor {
 
     /// Forward to stream style subscriptions.
     private func publish(_ command: any Command, header: CommandHeader) {
-        guard !subscribers.isEmpty else { return }
+        guard !processed.isEmpty else { return }
         do {
-            let message = try CommandMessage(commandTypeName: command.typeName, commandData: codec.encode(command), commandHeader: header)
-            for subscriber in subscribers.values {
-                subscriber.yield(message)
-            }
+            try processed.yield(CommandMessage(commandTypeName: command.typeName, commandData: codec.encode(command), commandHeader: header))
         } catch {
             logger.error("\(command.visualTag) failed to encode \(command.typeName)")
         }

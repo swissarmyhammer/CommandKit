@@ -22,6 +22,9 @@ from `Foundation` that you would connect to menus, buttons, and the user interfa
 Undo is registered after every handler has succeeded. If any handler throws, there is no undo step, so check that a
 command can be done before changing any state. Failures are reported by ``CommandProcessor/failures()``.
 
+Undo and redo follow the same rule. If the reversing command throws, nothing moves: the step stays on the undo stack, or
+the redo stack, no new redo or undo is offered, and the failure is reported like any other.
+
 If you forget an `UndoManager` - undo will silently fail.
 
 ### Saving History

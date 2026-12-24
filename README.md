@@ -22,7 +22,8 @@ undoManager.undo() // model.name is "Ada" again
 
 - **Handlers** run in the order installed; one failing does not stop the rest.
   `perform` throws the first failure, and `failures()` reports every one.
-- **Undo** is registered only once every handler succeeds, and `history()` /
+- **Undo** is registered only once every handler succeeds. An undo or redo that
+  fails moves nothing, so it can be tried again. `history()` /
   `restore(_:)` save the undo and redo stacks with a document.
 - **Devices** share commands over SharePlay, MultipeerConnectivity or the Apple
   Watch link. Only a command whose every handler succeeded is sent, from

@@ -21,7 +21,8 @@ import Tagged
 /// ## Undo
 ///
 /// Set ``undoManager`` and adopt ``UndoableCommand``: you define a buddy command that reverses
-/// the original, handle it, and undo and redo simply work. A command that fails leaves no undo step.
+/// the original, handle it, and undo and redo simply work. A command that fails leaves no undo step,
+/// and an undo or redo that fails moves nothing: the step stays where it was, ready to try again.
 ///
 /// ## Failure
 ///
@@ -74,6 +75,14 @@ public final class CommandProcessor {
     private struct Pending {
         let header: CommandHeader
         let command: any Command
+        /// Set when the command undoes or redoes a step.
+        var reversal: Reversal?
+    }
+
+    /// The step a command undoes, or redoes, so it can go back where it was if the command fails.
+    private struct Reversal {
+        let step: UndoSteps.Step
+        let isUndo: Bool
     }
 
     /// Posted commands queue up here and are drained in order by ``pump``.
@@ -87,7 +96,7 @@ public final class CommandProcessor {
         queue = continuation
         pump = Task { [weak self] in
             for await pending in stream {
-                await self?.process(pending.header, pending.command)
+                await self?.process(pending.header, pending.command, reversing: pending.reversal)
             }
         }
     }
@@ -166,7 +175,7 @@ public final class CommandProcessor {
     // MARK: processing
 
     @discardableResult
-    private func process(_ header: CommandHeader, _ command: any Command) async -> [any Error] {
+    private func process(_ header: CommandHeader, _ command: any Command, reversing reversal: Reversal? = nil) async -> [any Error] {
         // forward to handler multimethods
         let errors = await handlers[command.typeName]?.invoke(self, header, command) ?? []
         for error in errors {
@@ -174,8 +183,14 @@ public final class CommandProcessor {
         }
         // only what succeeded here can be undone, or sent on
         let succeededHere = errors.isEmpty && header.postedToCommandProcessorID == id
-        if succeededHere, !header.disableUndo {
-            registerUndo(for: command, header: header)
+        if succeededHere, !header.disableUndo, let undoable = command as? any UndoableCommand {
+            registerUndo(UndoSteps.Step(command: undoable), header: header)
+        }
+        // an undo or redo that failed did not happen, so its step does not move either
+        if !errors.isEmpty, let reversal {
+            var repaired = heldSteps
+            repaired.failedToReverse(reversal.step, isUndo: reversal.isUndo)
+            rebuildUndoManager(from: repaired)
         }
         publish(command, header: header, to: succeededHere ? [processed, outbound] : [processed])
         return errors
@@ -197,19 +212,19 @@ public final class CommandProcessor {
 
     // MARK: undo
 
-    /// Register undo for an ``UndoableCommand`` with the ``undoManager``.
+    /// Register undo for one step with the ``undoManager``.
     ///
     /// Undo must register its redo *synchronously* inside the undo closure, or the `UndoManager`
     /// would see a brand new action and wipe the redo stack. So the redo is registered right there,
     /// and the reversing command is then posted with undo disabled.
-    private func registerUndo(for command: any Command, header: CommandHeader) {
-        guard let undoable = command as? any UndoableCommand, let undoManager else { return }
+    private func registerUndo(_ step: UndoSteps.Step, header: CommandHeader) {
+        guard let undoManager else { return }
         steps = heldSteps
-        steps.did(undoable, limit: undoManager.levelsOfUndo)
+        steps.did(step, limit: undoManager.levelsOfUndo)
         undoManager.beginUndoGrouping()
         undoManager.registerUndo(withTarget: self) { processor in
             MainActor.assumeIsolated {
-                processor.undo(undoable, header: header)
+                processor.undo(step.command, header: header)
             }
         }
         undoManager.endUndoGrouping()
@@ -218,7 +233,8 @@ public final class CommandProcessor {
     private func undo(_ undoable: any UndoableCommand, header: CommandHeader) {
         let reversal = undoable.undoCommand
         let redoable = reversal as? any UndoableCommand
-        steps.reversed(isUndo: undoManager?.isUndoing ?? true, canReturn: redoable != nil)
+        let isUndo = undoManager?.isUndoing ?? true
+        let step = steps.reversed(isUndo: isUndo, canReturn: redoable != nil)
         if let redoable {
             undoManager?.registerUndo(withTarget: self) { processor in
                 MainActor.assumeIsolated {
@@ -226,15 +242,43 @@ public final class CommandProcessor {
                 }
             }
         }
-        // while restoring, the state already reflects this step
-        guard !isRestoring else { return }
-        queue.yield(Pending(header: .init(postedTo: id, file: header.commandSource.file, line: header.commandSource.line, disableUndo: true), command: reversal))
+        // while rebuilding, the state already reflects this step
+        guard !isRebuilding else { return }
+        queue.yield(Pending(
+            header: .init(postedTo: id, file: header.commandSource.file, line: header.commandSource.line, disableUndo: true),
+            command: reversal,
+            reversal: step.map { Reversal(step: $0, isUndo: isUndo) }
+        ))
+    }
+
+    /// True while ``rebuildUndoManager(from:)`` winds the undo manager to where it should be.
+    private var isRebuilding = false
+
+    /// Make the ``undoManager`` hold exactly these steps, one undo step per command, without running any.
+    ///
+    /// Undo actions of other targets stay where they are.
+    private func rebuildUndoManager(from rebuilt: UndoSteps) {
+        guard let undoManager else { return }
+        let groupsByEvent = undoManager.groupsByEvent
+        undoManager.groupsByEvent = false
+        isRebuilding = true
+        defer {
+            undoManager.groupsByEvent = groupsByEvent
+            isRebuilding = false
+        }
+        undoManager.removeAllActions(withTarget: self)
+        steps = UndoSteps()
+        let header = CommandHeader(postedTo: id)
+        // the next redo is last, so the oldest undone step is registered last too
+        for step in rebuilt.done + rebuilt.undone.reversed() {
+            registerUndo(step, header: header)
+        }
+        for _ in rebuilt.undone {
+            undoManager.undo()
+        }
     }
 
     // MARK: saved history
-
-    /// True while ``restore(_:)`` is winding the undo manager to where it was.
-    private var isRestoring = false
 
     /// Everything that can be undone and redone right now, ready to save.
     ///
@@ -242,8 +286,8 @@ public final class CommandProcessor {
     public func history() throws -> CommandHistory {
         let held = heldSteps
         return try CommandHistory(
-            done: held.done.map { try CommandHistory.Step($0, codec: codec) },
-            undone: held.undone.map { try CommandHistory.Step($0, codec: codec) }
+            done: held.done.map { try CommandHistory.Step($0.command, codec: codec) },
+            undone: held.undone.map { try CommandHistory.Step($0.command, codec: codec) }
         )
     }
 
@@ -251,27 +295,10 @@ public final class CommandProcessor {
     ///
     /// Install handlers for every command type first, or decoding fails. Nothing changes if it throws.
     public func restore(_ history: CommandHistory) throws {
-        guard let undoManager else { throw CommandHistory.Errors.noUndoManager }
-        let done = try history.done.map { try $0.command(codec) }
-        let undone = try history.undone.map { try $0.command(codec) }
-
-        // one undo step per command, even though they all register at once
-        let groupsByEvent = undoManager.groupsByEvent
-        undoManager.groupsByEvent = false
-        isRestoring = true
-        defer {
-            undoManager.groupsByEvent = groupsByEvent
-            isRestoring = false
-        }
-        undoManager.removeAllActions()
-        steps = UndoSteps()
-        let header = CommandHeader(postedTo: id)
-        // the next redo is last, so the oldest undone command is last too
-        for command in done + undone.reversed() {
-            registerUndo(for: command, header: header)
-        }
-        for _ in undone {
-            undoManager.undo()
-        }
+        guard undoManager != nil else { throw CommandHistory.Errors.noUndoManager }
+        try rebuildUndoManager(from: UndoSteps(
+            done: history.done.map { try UndoSteps.Step(command: $0.command(codec)) },
+            undone: history.undone.map { try UndoSteps.Step(command: $0.command(codec)) }
+        ))
     }
 }

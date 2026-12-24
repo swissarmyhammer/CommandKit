@@ -21,7 +21,7 @@ enum Delivery: String, CaseIterable, Sendable {
 }
 
 @MainActor
-@Suite("Undo")
+@Suite("Undo", .timeLimit(.minutes(1)))
 struct UndoTests {
     let document = Document()
 
@@ -136,6 +136,78 @@ struct UndoTests {
         try? await delivery.deliver(FunCommand(message: "b"), to: document.processor)
         await document.undo()
         #expect(document.words == ["b"])
+        #expect(!document.undoManager.canUndo)
+    }
+
+    /// Refuse to undo, or to redo, while `refusing` holds.
+    private func refuse(undo: Bool, while refusing: @escaping @MainActor () -> Bool) {
+        if undo {
+            UndoFunCommand.on(document.processor) { _ in if refusing() { throw Refused() } }
+        } else {
+            FunCommand.on(document.processor) { _ in if refusing() { throw Refused() } }
+        }
+    }
+
+    @Test("an undo that fails moves nothing, and can be tried again")
+    func failedUndo() async throws {
+        var refusing = false
+        refuse(undo: true) { refusing }
+        try await document.add("a", "b")
+        await document.undo()
+        let saved = try document.processor.history()
+
+        refusing = true
+        let failures = document.processor.failures()
+        await document.undo()
+        #expect(try #require(await first(failures)).command is UndoFunCommand)
+        #expect(document.undoManager.canUndo)
+        #expect(document.undoManager.canRedo, "b, undone before, is still there to redo")
+        #expect(try document.processor.history() == saved)
+
+        refusing = false
+        await document.undo()
+        #expect(document.words.isEmpty)
+        #expect(!document.undoManager.canUndo)
+        await document.redo()
+        await document.redo()
+        #expect(document.words == ["a", "b"])
+    }
+
+    @Test("a redo that fails moves nothing, and can be tried again")
+    func failedRedo() async throws {
+        var refusing = false
+        try await document.add("a", "b")
+        refuse(undo: false) { refusing }
+        await document.undo()
+        await document.undo()
+        await document.redo()
+        let saved = try document.processor.history()
+
+        refusing = true
+        let failures = document.processor.failures()
+        await document.redo()
+        #expect(try #require(await first(failures)).command is FunCommand)
+        #expect(document.undoManager.canRedo)
+        #expect(document.undoManager.canUndo, "a, redone before, is still there to undo")
+        #expect(try document.processor.history() == saved)
+
+        refusing = false
+        await document.redo()
+        #expect(!document.undoManager.canRedo)
+        #expect(try document.processor.history().done.count == 2)
+    }
+
+    @Test("an undo that cannot come back, and fails, stays undoable")
+    func failedOneWay() async throws {
+        OneWayCommand.on(document.processor) { _ in }
+        var refusing = true
+        TestCommand.on(document.processor) { _ in if refusing { throw Refused() } }
+        try await OneWayCommand().perform(on: document.processor)
+        await document.undo()
+        #expect(document.undoManager.canUndo)
+        #expect(!document.undoManager.canRedo)
+        refusing = false
+        await document.undo()
         #expect(!document.undoManager.canUndo)
     }
 }

@@ -89,24 +89,20 @@ struct CommandFailureTests {
         #expect((failure.command as? FunCommand)?.message == "from a friend")
     }
 
-    @Test("a failing undo, and a failing redo, are reported")
-    func undoAndRedo() async throws {
-        let failures = processor.failures()
-        let recorder = Recorder()
-        FunCommand.on(processor) { _ in
-            recorder.messages.append("do")
-            if recorder.messages.count > 1 { throw Refused() }
-        }
-        UndoFunCommand.on(processor) { _ in throw Refused() }
+    @Test("a failing undo, and a failing redo, are reported", arguments: [true, false])
+    func reversalReported(undoFails: Bool) async throws {
+        var refusing = false
+        FunCommand.on(processor) { _ in if refusing, !undoFails { throw Refused() } }
+        UndoFunCommand.on(processor) { _ in if refusing, undoFails { throw Refused() } }
         await FunCommand().invokeOn(processor)
-
-        undoManager.undo()
-        let undoFailure = try #require(await first(failures))
-        #expect(undoFailure.command is UndoFunCommand)
-
-        let redoFailures = processor.failures()
-        undoManager.redo()
-        let redoFailure = try #require(await first(redoFailures))
-        #expect(redoFailure.command is FunCommand)
+        if !undoFails {
+            undoManager.undo()
+            await processor.settle()
+        }
+        refusing = true
+        let failures = processor.failures()
+        undoFails ? undoManager.undo() : undoManager.redo()
+        let failure = try #require(await first(failures))
+        #expect(undoFails ? failure.command is UndoFunCommand : failure.command is FunCommand)
     }
 }

@@ -37,22 +37,39 @@ public struct CommandHistory: Codable, Equatable, Sendable {
 
 /// The commands behind an `UndoManager`, which keeps its own closures to itself.
 struct UndoSteps {
+    /// One command that can be undone, told apart from an equal command done at another time.
+    struct Step {
+        let id = UUID()
+        let command: any UndoableCommand
+    }
+
     /// Oldest first; the last is the next to undo.
-    var done: [any UndoableCommand] = []
+    var done: [Step] = []
     /// The last is the next to redo.
-    var undone: [any UndoableCommand] = []
+    var undone: [Step] = []
 
     /// A new command makes a new future, so there is nothing left to redo.
-    mutating func did(_ command: any UndoableCommand, limit: Int) {
+    mutating func did(_ step: Step, limit: Int) {
         undone.removeAll()
-        done.append(command)
+        done.append(step)
         if limit > 0 { done.removeFirst(max(0, done.count - limit)) }
     }
 
     /// The latest step was undone or redone. It moves across, if it can come back.
-    mutating func reversed(isUndo: Bool, canReturn: Bool) {
+    ///
+    /// - Returns: the step, to put back should its reversing command fail.
+    mutating func reversed(isUndo: Bool, canReturn: Bool) -> Step? {
         let step = isUndo ? done.popLast() : undone.popLast()
-        guard canReturn, let step else { return }
-        if isUndo { undone.append(step) } else { done.append(step) }
+        if canReturn, let step {
+            if isUndo { undone.append(step) } else { done.append(step) }
+        }
+        return step
+    }
+
+    /// Undoing, or redoing, `step` failed, so it goes back where it was.
+    mutating func failedToReverse(_ step: Step, isUndo: Bool) {
+        done.removeAll { $0.id == step.id }
+        undone.removeAll { $0.id == step.id }
+        if isUndo { done.append(step) } else { undone.append(step) }
     }
 }

@@ -52,11 +52,12 @@ public extension CommandProcessor {
         func startRelaying(_ relay: Relay, send: @escaping @MainActor (CommandMessage) async throws -> Void) {
             let processor = commandProcessor
             let logger = logger
+            // subscribe now, not when the task first runs, or what is processed in between is never sent
+            let messages = processor.subscribe()
             outbound = Task {
-                for await message in processor.subscribe() {
+                for await message in messages {
                     // only forward *our* posted commands -- we don't want to re-forward
-                    guard message.commandHeader.postedToCommandProcessorID == processor.id else { continue }
-                    guard relay.shouldRelay(message.commandTypeName) else { continue }
+                    guard message.commandHeader.postedToCommandProcessorID == processor.id, relay.shouldRelay(message.commandTypeName) else { continue }
                     do {
                         try await send(message)
                     } catch {

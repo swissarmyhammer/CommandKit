@@ -34,10 +34,12 @@ private final class Peers {
         CommandProcessor.Connection(mode: .unknown, logger: Logger(subsystem: "CommandKitTests", category: "peers"), commandProcessor: processor)
     }
 
-    /// Wait for `processor` to process a command of `type` that came from another device.
-    func arrival<T: Command>(of _: T.Type, at processor: CommandProcessor) -> Task<T?, Never> {
+    /// Listen, from now on, for `processor` to process a command of `type` that came from another device.
+    ///
+    /// Await the result to wait for it; a test that runs out of time stops waiting.
+    func arrival<T: Command>(of _: T.Type, at processor: CommandProcessor) -> () async -> T? {
         let messages = processor.subscribe()
-        return Task {
+        return {
             for await message in messages
                 where message.commandTypeName == T.typeName && message.commandHeader.postedToCommandProcessorID != processor.id
             {
@@ -54,29 +56,33 @@ struct ConnectionTests {
     @Test("a command posted on one device runs on the other, once, with no echo back")
     func noEcho() async {
         let peers = Peers()
-        // let the links start listening before anything is posted
-        await peers.here.settle()
-        await peers.there.settle()
         let atThere = peers.arrival(of: FunCommand.self, at: peers.there)
         FunCommand(message: "one").postTo(peers.here)
-        #expect(await atThere.value?.message == "one")
+        #expect(await atThere()?.message == "one")
 
         // a second command the other way round, behind any echo of the first
         let backHere = peers.arrival(of: FunCommand.self, at: peers.here)
         FunCommand(message: "two").postTo(peers.there)
-        #expect(await backHere.value?.message == "two")
+        #expect(await backHere()?.message == "two")
         #expect(peers.heard.messages == ["here:one", "there:one", "there:two", "here:two"])
+    }
+
+    @Test("a command invoked the moment the devices connect still reaches the other")
+    func rightAway() async {
+        let peers = Peers()
+        let atThere = peers.arrival(of: FunCommand.self, at: peers.there)
+        await FunCommand(message: "first thing").invokeOn(peers.here)
+        #expect(await atThere()?.message == "first thing")
     }
 
     @Test("a relay sends only the command types it names")
     func relayOnly() async {
         let peers = Peers(relay: .only([FunCommand.self]))
         TestCommand.on(peers.there) { [heard = peers.heard] in heard.messages.append("there:" + $0.command.message) }
-        await peers.here.settle()
         let atThere = peers.arrival(of: FunCommand.self, at: peers.there)
         TestCommand(message: "kept home").postTo(peers.here)
         FunCommand(message: "sent").postTo(peers.here)
-        #expect(await atThere.value?.message == "sent")
+        #expect(await atThere()?.message == "sent")
         #expect(peers.heard.messages == ["here:sent", "there:sent"])
     }
 
@@ -84,7 +90,6 @@ struct ConnectionTests {
     func unknownCommand() async {
         let peers = Peers()
         TestCommand.on(peers.here) { _ in }
-        await peers.here.settle()
         let everythingThere = peers.there.subscribe()
         TestCommand(message: "a stranger there").postTo(peers.here)
         FunCommand(message: "known").postTo(peers.here)
@@ -102,11 +107,10 @@ struct ConnectionTests {
         let peers = Peers { message in
             if (try? JSONDecoder().decode(FunCommand.self, from: message.commandData))?.message == "lost" { throw Refused() }
         }
-        await peers.here.settle()
         let atThere = peers.arrival(of: FunCommand.self, at: peers.there)
         FunCommand(message: "lost").postTo(peers.here)
         FunCommand(message: "found").postTo(peers.here)
-        #expect(await atThere.value?.message == "found")
+        #expect(await atThere()?.message == "found")
     }
 
     @Test("only the device that posted a command can undo it")
@@ -115,10 +119,9 @@ struct ConnectionTests {
         let undoHere = UndoManager(), undoThere = UndoManager()
         peers.here.undoManager = undoHere
         peers.there.undoManager = undoThere
-        await peers.here.settle()
         let atThere = peers.arrival(of: FunCommand.self, at: peers.there)
         try await FunCommand(message: "mine").perform(on: peers.here)
-        _ = await atThere.value
+        _ = await atThere()
         #expect(undoHere.canUndo)
         #expect(!undoThere.canUndo)
     }

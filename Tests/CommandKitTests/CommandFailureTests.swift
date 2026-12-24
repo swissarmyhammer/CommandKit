@@ -91,15 +91,15 @@ struct CommandFailureTests {
 
     @Test("a failing undo, and a failing redo, are reported", arguments: [true, false])
     func reversalReported(undoFails: Bool) async throws {
-        var refusing = false
-        FunCommand.on(processor) { _ in if refusing, !undoFails { throw Refused() } }
-        UndoFunCommand.on(processor) { _ in if refusing, undoFails { throw Refused() } }
+        let refusing = Switch()
+        FunCommand.on(processor) { _ in if refusing.isOn, !undoFails { throw Refused() } }
+        UndoFunCommand.on(processor) { _ in if refusing.isOn, undoFails { throw Refused() } }
         await FunCommand().invokeOn(processor)
         if !undoFails {
             undoManager.undo()
             await processor.settle()
         }
-        refusing = true
+        refusing.isOn = true
         let failures = processor.failures()
         undoFails ? undoManager.undo() : undoManager.redo()
         let failure = try #require(await first(failures))

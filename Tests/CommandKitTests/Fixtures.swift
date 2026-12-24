@@ -40,6 +40,16 @@ final class Recorder {
     var messages: [String] = []
 }
 
+/// A switch a test flips while its handlers read it.
+@MainActor
+final class Switch {
+    var isOn: Bool
+
+    init(_ isOn: Bool = false) {
+        self.isOn = isOn
+    }
+}
+
 // MARK: waiting, without polling
 
 /// A marker that queues up behind everything posted before it.

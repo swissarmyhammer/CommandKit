@@ -55,6 +55,24 @@ struct TypeNamedCodecTests {
         }
     }
 
+    #if os(macOS)
+        @Test("two types with one name stop the app when the second registers")
+        func sameName() async {
+            await #expect(processExitsWith: .failure) {
+                let codec = TypeNamedCodec()
+                codec.register(Dice.Roll.self)
+                codec.register(Coin.Roll.self)
+            }
+        }
+    #endif
+
+    @Test("registering one type again is harmless")
+    func registerTwice() throws {
+        codec.register(TestCommand.self)
+        codec.register(TestCommand.self)
+        #expect(try codec.decode(typeName: TestCommand.typeName, data: codec.encode(TestCommand())) as? TestCommand == TestCommand())
+    }
+
     @Test("a value JSON cannot hold is reported with its type")
     func unencodable() {
         let error = #expect(throws: TypeNamedCodec.Errors.self) { try codec.encode(UnencodableCommand()) }
@@ -129,3 +147,7 @@ struct TypeNamedCodecTests {
 private struct Box<Value: Codable & Sendable>: Command {
     let value: Value
 }
+
+/// Two commands that share the simple name `Roll`.
+enum Dice { struct Roll: Command {} }
+enum Coin { struct Roll: Command {} }

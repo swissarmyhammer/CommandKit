@@ -20,6 +20,9 @@ public final class TypeNamedCodec: Sendable {
     public typealias Supported = Codable & Sendable & TypeNamed
 
     private struct Codec: Sendable {
+        /// The one type registered under its name.
+        let type: ObjectIdentifier
+        let fullName: String
         let encode: @Sendable (any Supported) throws -> Data
         let decode: @Sendable (Data) throws -> any Supported
     }
@@ -29,10 +32,21 @@ public final class TypeNamedCodec: Sendable {
     public init() {}
 
     /// Register a type for later encoding and decoding.
+    ///
+    /// A type name travels between devices and into saved history, so it must name one type.
+    /// Registering a second type under a name already taken, say `Dice.Roll` after `Coin.Roll`, stops the app.
     public func register<T: Supported>(_ forType: T.Type) {
         codecs.withLock { codecs in
-            guard codecs[forType.typeName] == nil else { return }
+            if let registered = codecs[forType.typeName] {
+                precondition(
+                    registered.type == ObjectIdentifier(forType),
+                    "\(registered.fullName) and \(String(reflecting: forType)) are both named \(forType.typeName); rename one"
+                )
+                return
+            }
             codecs[forType.typeName] = Codec(
+                type: ObjectIdentifier(forType),
+                fullName: String(reflecting: forType),
                 // here is 'the magic' -- we know the specified generic
                 // so we can use Codable by forcing the cast to what we 'know' via registration
                 encode: { instance in try JSONEncoder().encode(instance as! T) },

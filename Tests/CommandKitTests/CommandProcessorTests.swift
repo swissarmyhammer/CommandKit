@@ -27,6 +27,16 @@ struct CommandProcessorTests {
         }
     }
 
+    @Test("subscriptions end when their processor goes away", .timeLimit(.minutes(1)))
+    func subscriptionsEnd() async {
+        var processor: CommandProcessor? = CommandProcessor()
+        let messages = processor!.subscribe()
+        let failures = processor!.failures()
+        processor = nil
+        #expect(await first(messages) == nil)
+        #expect(await first(failures) == nil)
+    }
+
     @Test("invoke runs handlers before returning")
     func handler() async {
         TestCommand.on(processor) { recorder.messages.append($0.command.message) }

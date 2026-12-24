@@ -82,6 +82,13 @@ public final class CommandProcessor {
         }
     }
 
+    /// A processor that goes away ends its queue, so the pump finishes, and ends every stream it handed out.
+    isolated deinit {
+        queue.finish()
+        subscribers.values.forEach { $0.finish() }
+        failureSubscribers.values.forEach { $0.finish() }
+    }
+
     // MARK: command handlers
 
     /// Access the ``CommandHandler`` for a given ``Command`` and use it to attach handling closures.

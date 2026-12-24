@@ -28,13 +28,40 @@ struct CommandProcessorTests {
     }
 
     @Test("subscriptions end when their processor goes away", .timeLimit(.minutes(1)))
-    func subscriptionsEnd() async {
+    func subscriptionsEnd() async throws {
         var processor: CommandProcessor? = CommandProcessor()
-        let messages = processor!.subscribe()
-        let failures = processor!.failures()
+        let messages = try #require(processor?.subscribe())
+        let failures = try #require(processor?.failures())
         processor = nil
         #expect(await first(messages) == nil)
         #expect(await first(failures) == nil)
+    }
+
+    @Test(
+        "only a command posted here whose every handler succeeded goes out to other devices",
+        arguments: [true, false], [true, false]
+    )
+    func outgoing(local: Bool, succeeds: Bool) async throws {
+        let outgoing = processor.outgoing()
+        TestCommand.on(processor) { if $0.command.message == "refused" { throw Refused() } }
+        let command = TestCommand(message: succeeds ? "fine" : "refused")
+        if local {
+            await command.invokeOn(processor)
+        } else {
+            processor.forward(command: command, header: .init(postedTo: CommandProcessor.ID()))
+        }
+        // a marker behind it, which is posted here and succeeds, so it always goes out
+        await processor.settle()
+        let sent = try #require(await first(outgoing))
+        #expect(sent.commandTypeName == (local && succeeds ? TestCommand.typeName : Settled.typeName))
+    }
+
+    @Test("subscribers hear a command that failed, so a view can show where things stand")
+    func failedIsHeard() async throws {
+        let stream = processor.subscribe()
+        TestCommand.on(processor) { _ in throw Refused() }
+        await TestCommand(message: "refused").invokeOn(processor)
+        #expect(try #require(await first(stream)).commandTypeName == TestCommand.typeName)
     }
 
     @Test("invoke runs handlers before returning")

@@ -25,7 +25,8 @@ undoManager.undo() // model.name is "Ada" again
 - **Undo** is registered only once every handler succeeds, and `history()` /
   `restore(_:)` save the undo and redo stacks with a document.
 - **Devices** share commands over SharePlay, MultipeerConnectivity or the Apple
-  Watch link. `originOnly()` and `remoteOnly()` choose where a handler runs.
+  Watch link. Only a command whose every handler succeeded is sent, from
+  `outgoing()`. `originOnly()` and `remoteOnly()` choose where a handler runs.
 
 macOS, iOS, tvOS and watchOS 27.3 or later. Swift 6.
 

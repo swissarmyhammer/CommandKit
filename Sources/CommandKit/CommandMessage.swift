@@ -18,5 +18,6 @@ public struct CommandMessage: Codable, Sendable {
 
 /// An endless sequence of every ``CommandMessage`` that passes through a ``CommandProcessor``.
 ///
-/// Get one with ``CommandProcessor/subscribe()``; it is how transports hear what to send.
+/// Get one with ``CommandProcessor/subscribe()`` to hear everything processed, or with
+/// ``CommandProcessor/outgoing()`` to hear what a transport should send.
 public typealias CommandMessageChannel = AsyncStream<CommandMessage>

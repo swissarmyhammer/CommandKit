@@ -20,8 +20,9 @@ public extension CommandProcessor {
 
     /// Network command processors on different user's devices.
     ///
-    /// A connection forwards commands that were *posted on this device* to peers, and feeds commands
-    /// from peers into the local ``CommandProcessor``. It never re-forwards, so there are no echo storms.
+    /// A connection sends peers the commands that were *posted on this device* and succeeded here, from
+    /// ``CommandProcessor/outgoing()``, and feeds commands from peers into the local ``CommandProcessor``.
+    /// It never re-forwards, so there are no echo storms.
     @MainActor
     @Observable
     class Connection {
@@ -53,11 +54,10 @@ public extension CommandProcessor {
             let processor = commandProcessor
             let logger = logger
             // subscribe now, not when the task first runs, or what is processed in between is never sent
-            let messages = processor.subscribe()
+            let messages = processor.outgoing()
             outbound = Task {
                 for await message in messages {
-                    // only forward *our* posted commands -- we don't want to re-forward
-                    guard message.commandHeader.postedToCommandProcessorID == processor.id, relay.shouldRelay(message.commandTypeName) else { continue }
+                    guard relay.shouldRelay(message.commandTypeName) else { continue }
                     do {
                         try await send(message)
                     } catch {

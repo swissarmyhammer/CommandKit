@@ -27,6 +27,7 @@ import Tagged
 ///
 /// Handlers may throw. ``Command/perform(on:file:line:)`` throws the error to its caller, and
 /// ``failures()`` reports every failure, including those of posted commands and of undo itself.
+/// A command that fails here is never sent to other devices: ``outgoing()`` carries only what succeeded.
 @MainActor
 public final class CommandProcessor {
     /// The main command processor, a singleton for convenient use in SwiftUI and RealityKit.
@@ -62,6 +63,9 @@ public final class CommandProcessor {
 
     /// Every live ``subscribe()`` stream.
     private let processed = Broadcast<CommandMessage>()
+
+    /// Every live ``outgoing()`` stream.
+    private let outbound = Broadcast<CommandMessage>()
 
     /// Every live ``failures()`` stream.
     private let failed = Broadcast<CommandFailure>()
@@ -138,8 +142,18 @@ public final class CommandProcessor {
     /// Subscribe to a sequence of messages, one for each ``Command`` processed here, local or remote.
     ///
     /// The stream is buffered and never blocks command processing.
+    ///
+    /// A command that failed is heard too, so a view can show where things stand.
     public func subscribe() -> CommandMessageChannel {
         processed.stream()
+    }
+
+    /// Subscribe to what should be sent to other devices: each ``Command`` posted here whose every handler succeeded.
+    ///
+    /// A command that fails here is never sent, the same rule as undo. Connections send what this yields;
+    /// a custom transport should too.
+    public func outgoing() -> CommandMessageChannel {
+        outbound.stream()
     }
 
     // MARK: failure
@@ -158,20 +172,24 @@ public final class CommandProcessor {
         for error in errors {
             failed.yield(CommandFailure(command: command, header: header, error: error))
         }
-        // only what succeeded can be undone
-        let isLocal = header.postedToCommandProcessorID == id
-        if errors.isEmpty, isLocal, !header.disableUndo {
+        // only what succeeded here can be undone, or sent on
+        let succeededHere = errors.isEmpty && header.postedToCommandProcessorID == id
+        if succeededHere, !header.disableUndo {
             registerUndo(for: command, header: header)
         }
-        publish(command, header: header)
+        publish(command, header: header, to: succeededHere ? [processed, outbound] : [processed])
         return errors
     }
 
     /// Forward to stream style subscriptions.
-    private func publish(_ command: any Command, header: CommandHeader) {
-        guard !processed.isEmpty else { return }
+    private func publish(_ command: any Command, header: CommandHeader, to broadcasts: [Broadcast<CommandMessage>]) {
+        let listening = broadcasts.filter { !$0.isEmpty }
+        guard !listening.isEmpty else { return }
         do {
-            try processed.yield(CommandMessage(commandTypeName: command.typeName, commandData: codec.encode(command), commandHeader: header))
+            let message = try CommandMessage(commandTypeName: command.typeName, commandData: codec.encode(command), commandHeader: header)
+            for broadcast in listening {
+                broadcast.yield(message)
+            }
         } catch {
             logger.error("\(command.visualTag) failed to encode \(command.typeName)")
         }

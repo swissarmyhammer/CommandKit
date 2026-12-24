@@ -75,6 +75,17 @@ struct ConnectionTests {
         #expect(await atThere()?.message == "first thing")
     }
 
+    @Test("a command that fails where it was posted is never sent")
+    func failedStaysHome() async {
+        let peers = Peers()
+        FunCommand.on(peers.here) { if $0.command.message == "refused" { throw Refused() } }
+        let atThere = peers.arrival(of: FunCommand.self, at: peers.there)
+        FunCommand(message: "refused").postTo(peers.here)
+        FunCommand(message: "fine").postTo(peers.here)
+        #expect(await atThere()?.message == "fine")
+        #expect(peers.heard.messages == ["here:refused", "here:fine", "there:fine"])
+    }
+
     @Test("a relay sends only the command types it names")
     func relayOnly() async {
         let peers = Peers(relay: .only([FunCommand.self]))

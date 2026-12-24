@@ -33,21 +33,6 @@ private final class Peers {
     private static func connection(_ processor: CommandProcessor) -> CommandProcessor.Connection {
         CommandProcessor.Connection(mode: .unknown, logger: Logger(subsystem: "CommandKitTests", category: "peers"), commandProcessor: processor)
     }
-
-    /// Listen, from now on, for `processor` to process a command of `type` that came from another device.
-    ///
-    /// Await the result to wait for it; a test that runs out of time stops waiting.
-    func arrival<T: Command>(of _: T.Type, at processor: CommandProcessor) -> () async -> T? {
-        let messages = processor.subscribe()
-        return {
-            for await message in messages
-                where message.commandTypeName == T.typeName && message.commandHeader.postedToCommandProcessorID != processor.id
-            {
-                return try? message.asCommand(processor.codec) as? T
-            }
-            return nil
-        }
-    }
 }
 
 @MainActor
@@ -56,12 +41,12 @@ struct ConnectionTests {
     @Test("a command posted on one device runs on the other, once, with no echo back")
     func noEcho() async {
         let peers = Peers()
-        let atThere = peers.arrival(of: FunCommand.self, at: peers.there)
+        let atThere = peers.there.arrival(of: FunCommand.self)
         FunCommand(message: "one").postTo(peers.here)
         #expect(await atThere()?.message == "one")
 
         // a second command the other way round, behind any echo of the first
-        let backHere = peers.arrival(of: FunCommand.self, at: peers.here)
+        let backHere = peers.here.arrival(of: FunCommand.self)
         FunCommand(message: "two").postTo(peers.there)
         #expect(await backHere()?.message == "two")
         #expect(peers.heard.messages == ["here:one", "there:one", "there:two", "here:two"])
@@ -70,7 +55,7 @@ struct ConnectionTests {
     @Test("a command invoked the moment the devices connect still reaches the other")
     func rightAway() async {
         let peers = Peers()
-        let atThere = peers.arrival(of: FunCommand.self, at: peers.there)
+        let atThere = peers.there.arrival(of: FunCommand.self)
         await FunCommand(message: "first thing").invokeOn(peers.here)
         #expect(await atThere()?.message == "first thing")
     }
@@ -79,7 +64,7 @@ struct ConnectionTests {
     func failedStaysHome() async {
         let peers = Peers()
         FunCommand.on(peers.here) { if $0.command.message == "refused" { throw Refused() } }
-        let atThere = peers.arrival(of: FunCommand.self, at: peers.there)
+        let atThere = peers.there.arrival(of: FunCommand.self)
         FunCommand(message: "refused").postTo(peers.here)
         FunCommand(message: "fine").postTo(peers.here)
         #expect(await atThere()?.message == "fine")
@@ -90,7 +75,7 @@ struct ConnectionTests {
     func relayOnly() async {
         let peers = Peers(relay: .only([FunCommand.self]))
         TestCommand.on(peers.there) { [heard = peers.heard] in heard.messages.append("there:" + $0.command.message) }
-        let atThere = peers.arrival(of: FunCommand.self, at: peers.there)
+        let atThere = peers.there.arrival(of: FunCommand.self)
         TestCommand(message: "kept home").postTo(peers.here)
         FunCommand(message: "sent").postTo(peers.here)
         #expect(await atThere()?.message == "sent")
@@ -118,7 +103,7 @@ struct ConnectionTests {
         let peers = Peers { message in
             if (try? JSONDecoder().decode(FunCommand.self, from: message.commandData))?.message == "lost" { throw Refused() }
         }
-        let atThere = peers.arrival(of: FunCommand.self, at: peers.there)
+        let atThere = peers.there.arrival(of: FunCommand.self)
         FunCommand(message: "lost").postTo(peers.here)
         FunCommand(message: "found").postTo(peers.here)
         #expect(await atThere()?.message == "found")
@@ -130,11 +115,26 @@ struct ConnectionTests {
         let undoHere = UndoManager(), undoThere = UndoManager()
         peers.here.undoManager = undoHere
         peers.there.undoManager = undoThere
-        let atThere = peers.arrival(of: FunCommand.self, at: peers.there)
+        let atThere = peers.there.arrival(of: FunCommand.self)
         try await FunCommand(message: "mine").perform(on: peers.here)
         _ = await atThere()
         #expect(undoHere.canUndo)
         #expect(!undoThere.canUndo)
+    }
+
+    @Test("bytes that are not a message are skipped, and the next message still lands")
+    func undecodable() async throws {
+        let there = CommandProcessor()
+        let connection = CommandProcessor.Connection(mode: .unknown, logger: Logger(), commandProcessor: there)
+        let arrived = there.arrival(of: FunCommand.self)
+        connection.receive(Data("not a message".utf8))
+        let message = try CommandMessage(
+            commandTypeName: FunCommand.typeName,
+            commandData: there.codec.encode(FunCommand(message: "a message")),
+            commandHeader: CommandHeader(postedTo: CommandProcessor().id)
+        )
+        try connection.receive(message.encoded())
+        #expect(await arrived()?.message == "a message")
     }
 
     @Test("a connection keeps the mode it was made with")

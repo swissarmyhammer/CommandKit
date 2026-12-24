@@ -29,7 +29,7 @@
                 session.delegate = delegate
                 session.activate()
                 startRelaying(relay) { message in
-                    let payload: [String: Any] = try [WatchDelegate.key: JSONEncoder().encode(message)]
+                    let payload: [String: Any] = try [WatchDelegate.key: message.encoded()]
                     guard session.activationState == .activated else { return }
                     if session.isReachable {
                         session.sendMessage(payload, replyHandler: nil) { _ in
@@ -80,13 +80,11 @@
         }
 
         private func deliver(_ payload: [String: Any]) {
-            guard let data = payload[Self.key] as? Data,
-                  let message = try? JSONDecoder().decode(CommandMessage.self, from: data)
-            else {
-                logger.error("undecodable watch payload")
+            guard let data = payload[Self.key] as? Data else {
+                logger.error("watch payload without a message")
                 return
             }
-            Task { @MainActor in connection?.receive(message) }
+            Task { @MainActor in connection?.receive(data) }
         }
     }
 #endif

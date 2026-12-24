@@ -75,5 +75,14 @@ public extension CommandProcessor {
                 logger.error("Failed to decode \(message.commandTypeName) \(error)")
             }
         }
+
+        /// Feed a message from a peer, as the bytes ``CommandMessage/encoded()`` made, into the local command processor.
+        func receive(_ data: Data) {
+            do {
+                try receive(CommandMessage(encoded: data))
+            } catch {
+                logger.error("Undecodable message \(error)")
+            }
+        }
     }
 }

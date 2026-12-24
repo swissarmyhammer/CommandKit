@@ -16,6 +16,18 @@ public struct CommandMessage: Codable, Sendable {
     }
 }
 
+extension CommandMessage {
+    /// The message as bytes, the same on every transport that carries bytes.
+    func encoded() throws -> Data {
+        try JSONEncoder().encode(self)
+    }
+
+    /// A message read back from the bytes ``encoded()`` made.
+    init(encoded data: Data) throws {
+        self = try JSONDecoder().decode(Self.self, from: data)
+    }
+}
+
 /// An endless sequence of every ``CommandMessage`` that passes through a ``CommandProcessor``.
 ///
 /// Get one with ``CommandProcessor/subscribe()`` to hear everything processed, or with

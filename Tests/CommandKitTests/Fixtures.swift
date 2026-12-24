@@ -73,6 +73,24 @@ extension CommandProcessor {
     }
 }
 
+extension CommandProcessor {
+    /// Listen, from now on, for this processor to process a command of `type` that came from another device,
+    /// the first one that is `wanted`.
+    ///
+    /// Await the result to wait for it; a test that runs out of time stops waiting.
+    func arrival<T: Command>(of _: T.Type, where wanted: @escaping (T) -> Bool = { _ in true }) -> () async -> T? {
+        let messages = subscribe()
+        return { [id, codec] in
+            for await message in messages
+                where message.commandTypeName == T.typeName && message.commandHeader.postedToCommandProcessorID != id
+            {
+                if let command = try? message.asCommand(codec) as? T, wanted(command) { return command }
+            }
+            return nil
+        }
+    }
+}
+
 /// The first element a stream yields, or `nil` once it ends with none.
 func first<Element>(_ stream: AsyncStream<Element>) async -> Element? {
     for await element in stream { return element }

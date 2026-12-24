@@ -30,3 +30,13 @@ CommandKit supplies these three concepts and implements them with Swift Concurre
 A ``Command`` is not required to have logic to 'handle itself' as in the classic command pattern, it is just the data that is needed to execute the command.
 
 Use a ``CommandHandler/HandlerClosure`` to provide the actual logic.
+
+## Topics
+
+### Devices together
+
+- ``CommandProcessor/Connection``
+- <doc:NearbyDevices>
+- ``CommandProcessor/NearbyConnection``
+- ``CommandProcessor/GroupSessionConnection``
+- ``CommandProcessor/Relay``

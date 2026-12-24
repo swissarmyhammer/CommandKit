@@ -2,8 +2,6 @@
 import Foundation
 import Testing
 
-private struct Refused: Error, Equatable {}
-
 @MainActor
 @Suite("Command failure")
 struct CommandFailureTests {
@@ -13,11 +11,6 @@ struct CommandFailureTests {
     init() {
         undoManager.groupsByEvent = false
         processor.undoManager = undoManager
-    }
-
-    private func next(_ failures: AsyncStream<CommandFailure>) async -> CommandFailure? {
-        for await failure in failures { return failure }
-        return nil
     }
 
     @Test("a command that fails leaves no undo step")
@@ -50,14 +43,50 @@ struct CommandFailureTests {
         #expect(!undoManager.canUndo)
     }
 
+    @Test("perform throws the first failure, and every failure is reported in order")
+    func everyFailure() async throws {
+        let failures = processor.failures()
+        FunCommand.on(processor) { _ in throw Refused(number: 1) }
+        FunCommand.on(processor) { _ in }
+        FunCommand.on(processor) { _ in throw Refused(number: 2) }
+        await #expect(throws: Refused(number: 1)) { try await FunCommand().perform(on: processor) }
+        var reported: [Refused] = []
+        for await failure in failures {
+            try reported.append(#require(failure.error as? Refused))
+            if reported.count == 2 { break }
+        }
+        #expect(reported == [Refused(number: 1), Refused(number: 2)])
+    }
+
+    @Test("every failure subscriber hears every failure")
+    func everySubscriber() async throws {
+        let subscribers = [processor.failures(), processor.failures(), processor.failures()]
+        FunCommand.on(processor) { _ in throw Refused(number: 7) }
+        await FunCommand().invokeOn(processor)
+        for failures in subscribers {
+            #expect(try #require(await first(failures)).error as? Refused == Refused(number: 7))
+        }
+    }
+
     @Test("a posted command's failure is reported with the command")
     func reported() async throws {
         let failures = processor.failures()
         FunCommand.on(processor) { _ in throw Refused() }
         FunCommand(message: "posted").postTo(processor)
-        let failure = try #require(await next(failures))
+        let failure = try #require(await first(failures))
         #expect((failure.command as? FunCommand)?.message == "posted")
         #expect(failure.error is Refused)
+    }
+
+    @Test("a remote command's failure is reported with where it came from")
+    func remoteReported() async throws {
+        let failures = processor.failures()
+        let friend = CommandProcessor.ID()
+        FunCommand.on(processor) { _ in throw Refused() }
+        processor.forward(command: FunCommand(message: "from a friend"), header: .init(postedTo: friend))
+        let failure = try #require(await first(failures))
+        #expect(failure.header.postedToCommandProcessorID == friend)
+        #expect((failure.command as? FunCommand)?.message == "from a friend")
     }
 
     @Test("a failing undo, and a failing redo, are reported")
@@ -72,12 +101,12 @@ struct CommandFailureTests {
         await FunCommand().invokeOn(processor)
 
         undoManager.undo()
-        let undoFailure = try #require(await next(failures))
+        let undoFailure = try #require(await first(failures))
         #expect(undoFailure.command is UndoFunCommand)
 
         let redoFailures = processor.failures()
         undoManager.redo()
-        let redoFailure = try #require(await next(redoFailures))
+        let redoFailure = try #require(await first(redoFailures))
         #expect(redoFailure.command is FunCommand)
     }
 }

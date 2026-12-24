@@ -48,6 +48,12 @@ public final class CommandProcessor {
     /// What can be undone and redone, kept in step with ``undoManager`` so it can be saved.
     private var steps = UndoSteps()
 
+    /// The ``steps`` the undo manager still holds: anyone may empty it, or swap in another.
+    private var heldSteps: UndoSteps {
+        guard let undoManager else { return UndoSteps() }
+        return UndoSteps(done: undoManager.canUndo ? steps.done : [], undone: undoManager.canRedo ? steps.undone : [])
+    }
+
     /// Command processor is a really great place to hang a LOT of logging, so it has its own named logger.
     private let logger: Logger
 
@@ -199,8 +205,7 @@ public final class CommandProcessor {
     /// and the reversing command is then posted with undo disabled.
     private func registerUndo(for command: any Command, header: CommandHeader) {
         guard let undoable = command as? any UndoableCommand, let undoManager else { return }
-        // someone may have emptied the undo manager since the last command
-        if !undoManager.canUndo { steps.done.removeAll() }
+        steps = heldSteps
         steps.did(undoable, limit: undoManager.levelsOfUndo)
         undoManager.beginUndoGrouping()
         undoManager.registerUndo(withTarget: self) { processor in
@@ -236,9 +241,10 @@ public final class CommandProcessor {
     ///
     /// ``subscribe()`` yields after a command's undo step exists, which makes it the moment to save.
     public func history() throws -> CommandHistory {
-        try CommandHistory(
-            done: steps.done.map { try CommandHistory.Step($0, codec: codec) },
-            undone: steps.undone.map { try CommandHistory.Step($0, codec: codec) }
+        let held = heldSteps
+        return try CommandHistory(
+            done: held.done.map { try CommandHistory.Step($0, codec: codec) },
+            undone: held.undone.map { try CommandHistory.Step($0, codec: codec) }
         )
     }
 

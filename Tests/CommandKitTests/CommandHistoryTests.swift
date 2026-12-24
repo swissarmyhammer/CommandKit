@@ -58,6 +58,22 @@ struct CommandHistoryTests {
         #expect(try original.processor.history().done.count == 1)
     }
 
+    @Test("emptying the undo manager empties the history at once")
+    func emptiedAtOnce() async throws {
+        let original = try await Document(adding: "a", "b", "c")
+        await original.undo()
+        original.undoManager.removeAllActions()
+        #expect(try original.processor.history() == CommandHistory(done: [], undone: []))
+    }
+
+    @Test("a new undo manager, or none, starts a new history", arguments: [true, false])
+    func replacedUndoManager(withNew: Bool) async throws {
+        let original = try await Document(adding: "a", "b")
+        await original.undo()
+        original.processor.undoManager = withNew ? UndoManager() : nil
+        #expect(try original.processor.history() == CommandHistory(done: [], undone: []))
+    }
+
     @Test("the history keeps no more than the undo manager does")
     func levelsOfUndo() async throws {
         let document = Document()

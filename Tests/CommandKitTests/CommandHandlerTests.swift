@@ -69,7 +69,7 @@ struct CommandHandlerTests {
     #if DEBUG
         @Test("the header records where the command was posted")
         func source() async throws {
-            var source: CommandKit.SourceLocation?
+            var source: CallSite?
             TestCommand.on(processor) { source = $0.header.commandSource }
             let line: UInt32 = #line + 1
             await TestCommand().invokeOn(processor)

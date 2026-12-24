@@ -1,7 +1,9 @@
 
 
-/// Track down where it came from in source code.
-public struct SourceLocation:
+/// Where in source code a command was posted, or a handler installed.
+///
+/// Not `SourceLocation`, which Swift Testing defines too.
+public struct CallSite:
     Codable,
     CustomDebugStringConvertible,
     CustomStringConvertible,

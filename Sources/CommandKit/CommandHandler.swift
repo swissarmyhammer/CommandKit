@@ -32,7 +32,7 @@ public final class CommandHandler<CommandType: Command>: HandlesCommands {
     @MainActor
     public final class SingleHandler: InstalledCommandHandler {
         /// This handler was installed `on` this place in source. Handy for debugging and logging!
-        public let handlerSource: SourceLocation
+        public let handlerSource: CallSite
         /// The multi-method this handler belongs to, so it can remove itself.
         weak var owner: CommandHandler?
 
@@ -48,7 +48,7 @@ public final class CommandHandler<CommandType: Command>: HandlesCommands {
 
         private var invokeMode = InvokeMode.always
 
-        init(handlerSource: SourceLocation, logger: Logger, handlerClosure: @escaping HandlerClosure) {
+        init(handlerSource: CallSite, logger: Logger, handlerClosure: @escaping HandlerClosure) {
             self.handlerSource = handlerSource
             self.logger = logger
             self.handlerClosure = handlerClosure
@@ -111,7 +111,7 @@ public final class CommandHandler<CommandType: Command>: HandlesCommands {
     init() {}
 
     /// Turn on one new handler for a command.
-    func on(handlerSource: SourceLocation, handlerClosure: @escaping HandlerClosure) -> SingleHandler {
+    func on(handlerSource: CallSite, handlerClosure: @escaping HandlerClosure) -> SingleHandler {
         let handler = SingleHandler(handlerSource: handlerSource, logger: logger, handlerClosure: handlerClosure)
         handler.owner = self
         handlers.append(handler)

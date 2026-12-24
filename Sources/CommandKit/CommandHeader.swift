@@ -8,7 +8,7 @@ public struct CommandHeader: Codable, Sendable {
     /// Original posting time for the command.
     public let postedAt: Date
     /// Source origin.
-    public let commandSource: SourceLocation
+    public let commandSource: CallSite
     /// The first command processor that had the command posted.
     public let postedToCommandProcessorID: CommandProcessor.ID
     /// Just execute this command without registering undo logic.

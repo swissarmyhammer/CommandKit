@@ -1,0 +1,23 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-refs/heads/main
+  cancel-in-progress: true
+
+jobs:
+  ci:
+    uses: swissarmyhammer/workflows/.github/workflows/swift-ci.yaml@main
+    with:
+      # The suite runs in well under a second; anything near these limits is a hang.
+      test-timeout-minutes: 10
+      test-sample-after-minutes: 8
+      # Scripts/test-examples.sh runs one leg each: the coverage report, then the
+      # tests on each simulator platform the package declares. None opens a window.
+      examples: '["coverage", "iOS", "tvOS", "watchOS"]'
+      examples-runs-on: '["self-hosted","macOS"]'
+      examples-timeout-minutes: 30

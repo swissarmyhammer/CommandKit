@@ -1,6 +1,6 @@
 /// Adopt this protocol to provide a command with an undo ability.
 ///
-/// Learn more about <doc:Undo>.
+/// Learn more about undo in `Docs/undo.md`.
 public protocol UndoableCommand: Command {
     /// A command that reverses or undoes the original command.
     ///

@@ -29,49 +29,17 @@ undoManager.undo() // model.name is "Ada" again
   Apple Watch link. Only a command whose every handler succeeded is sent, from
   `outgoing()`. `originOnly()` and `remoteOnly()` choose where a handler runs.
 
-## Nearby devices
-
-`NearbyConnection` plays with the iPhones, iPads, Macs and Apple TVs around you,
-over the local network and peer-to-peer Wi-Fi, with the Network framework. One
-device hosts; the others join it, and find it again when the link drops.
+## Install
 
 ```swift
-let table = CommandProcessor.NearbyConnection(
-    processor, serviceType: "dice", mode: .host, // or .participant
-    onJoin: { _ in friends += 1 },
-    onLeave: { _ in friends -= 1 }
-)
+.package(url: "https://github.com/swissarmyhammer/CommandKit.git", branch: "main")
 ```
-
-Each app lists its service in Info.plist, and says why it looks nearby:
-
-```xml
-<key>NSBonjourServices</key>
-<array>
-    <string>_dice._tcp</string>
-</array>
-<key>NSLocalNetworkUsageDescription</key>
-<string>Finds friends nearby to play with.</string>
-```
-
-A sandboxed Mac app also needs the `com.apple.security.network.server` and
-`com.apple.security.network.client` entitlements. watchOS has no nearby play;
-a watch plays through its iPhone with `WatchConnection`. The *Nearby Devices*
-article in the documentation has the rest.
 
 macOS, iOS, tvOS and watchOS 27.3 or later. Swift 6.
 
-## Testing
+## Documentation
 
-```sh
-swift test                              # every test, on macOS
-Scripts/test-examples.sh coverage       # the same, with a per-file line and region coverage report
-Scripts/test-examples.sh iOS            # on an iOS simulator; also tvOS and watchOS
-```
-
-Each simulator leg makes its own simulator, named `CommandKit <platform>`, at
-the minimum OS the package declares.
-
-CI runs the shared
-[swissarmyhammer Swift CI](https://github.com/swissarmyhammer/workflows): the
-unit tests on every push to `main`, then each leg of `Scripts/test-examples.sh`.
+- [`AGENTS.md`](AGENTS.md): the guide for coding agents, and the quickest start for a
+  person.
+- [`Docs/undo.md`](Docs/undo.md): undo, redo and the saved history.
+- [`Docs/nearby-devices.md`](Docs/nearby-devices.md): play with the devices around you.

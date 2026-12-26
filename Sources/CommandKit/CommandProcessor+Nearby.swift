@@ -14,7 +14,7 @@
         ///
         /// `onJoin` is called as each device joins, and `onLeave` as each one leaves, in that order.
         ///
-        /// Apps list the service in Info.plist, see <doc:NearbyDevices>. The Apple Watch cannot join: watchOS
+        /// Apps list the service in Info.plist, see `Docs/nearby-devices.md`. The Apple Watch cannot join: watchOS
         /// keeps low-level networking for audio streaming apps.
         final class NearbyConnection: CommandProcessor.Connection {
             private let discovery: any NearbyDiscovery

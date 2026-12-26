@@ -6,7 +6,7 @@ import Tagged
 /// A ``Command`` is plain data: `Codable` so it can travel between devices, and `Sendable`
 /// so it can cross from the network into the ``CommandProcessor`` safely.
 ///
-/// Learn more about <doc:CommandKit>.
+/// Learn more in `AGENTS.md`.
 public protocol Command: Codable, Sendable, TypeNamed {}
 
 /// Place this marker protocol on a ``Command`` to keep it out of the trace log.
